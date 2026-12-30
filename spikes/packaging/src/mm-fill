@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""Top up Mad Max resources right now. Asks the running mm-guard service.
+
+Usage: mm-fill [all | water nitro rifle thunder health fuel car ...]   (default: all)
+       mm-fill --help
+"""
+import os, sys, time
+
+DIR = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "mm-guard")
+REQ, RES = os.path.join(DIR, "fill"), os.path.join(DIR, "result")
+
+HELP = """mm-fill: completa recursos do Mad Max agora, pelo serviço mm-guard.
+
+Uso:
+  mm-fill [recurso ...]
+  mm-fill --help
+
+Recursos (padrão: all):
+  all       todos os abaixo
+  health    vida do Max (1000)
+  water     água do cantil (1000)
+  car       vida do Magnum Opus (100)
+  fuel      combustível do carro (44)
+  nitro     nitro do carro (4)
+  rifle     munição do rifle (10)
+  thunder   cargas do Arpão-trovão (3)
+
+Fora do "all" (recebem um valor):
+  scrap[=N] SOMA N de sucata (padrão 5000; limite 999999 no total)
+  fury      enche a barra de fúria uma vez (750). Se não achar, entre numa luta
+  fury=on   modo contínuo: o serviço mantém a fúria cheia (a barra não esgota)
+            até você rodar fury=off. Reinicie o serviço e ele volta a desligado
+  up[=N]    sobe o Max N metros em 0,4 s (padrão 10, máximo 100) e ele cai depois
+  pos       mostra as coordenadas do Max (só leitura)
+  god=on    primeiro faz o mesmo que o all (enche tudo) e depois liga: o Max
+            invulnerável e, se mesmo assim a vida cair abaixo de 5%, ela volta a
+            90%; o carro leva dano normal mas nunca passa de 5% para baixo (o
+            Chumbucket conserta); e o pulo 4x mais alto (só a pé). god=off
+            desliga; sem valor mostra o estado. O jogo às vezes zera o byte
+            (cutscene, missão): o serviço religa sozinho e anota no log
+            (journalctl --user -u mm-guard). Pode deixar os inimigos
+            invulneráveis também: teste e desligue se for o caso
+
+Exemplos:
+  mm-fill                 completa tudo
+  mm-fill water health    só água e vida
+  mm-fill fuel            só combustível (dirija um pouco antes)
+  mm-fill scrap           soma 5000 de sucata
+  mm-fill scrap=20000     soma 20000
+  mm-fill god=on          liga o godmode
+  mm-fill god=off         desliga
+
+Cada recurso responde com o valor antes e depois ("water: 120 -> 1000"),
+"já estava cheio" ou "não achei", com a dica do que fazer.
+Alguns só são achados em certa situação: fuel dirigindo, water a pé,
+nitro num veículo. Se faltar, repita o comando nessa situação.
+O serviço precisa estar ativo: systemctl --user status mm-guard
+"""
+
+def main():
+    if any(a in ("-h", "--help", "help") for a in sys.argv[1:]):
+        print(HELP, end="")
+        return
+    if not os.path.isdir(DIR):
+        sys.exit("mm-guard não está rodando com o jogo aberto (systemctl --user status mm-guard)")
+    try:
+        os.remove(RES)
+    except OSError:
+        pass
+    tmp = REQ + ".tmp"
+    with open(tmp, "w") as f:
+        f.write(" ".join(sys.argv[1:]) or "all")
+    os.replace(tmp, REQ)
+    end = time.time() + 15
+    while time.time() < end:
+        if os.path.exists(RES):
+            time.sleep(0.05)
+            print(open(RES).read(), end="")
+            return
+        time.sleep(0.1)
+    try:
+        os.remove(REQ)
+    except OSError:
+        pass
+    sys.exit("sem resposta do mm-guard em 15 s. Serviço parado ou jogo fechado? "
+             "Ligue com: systemctl --user start mm-guard")
+
+main()
