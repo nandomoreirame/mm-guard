@@ -82,7 +82,7 @@ STRINGS = {
     "map_hide_minefield": "Esconder campos minados",
     "map_hide_campcleared": "Esconder acampamentos desmantelados",
     "map_hide_encounter": "Esconder encontros",
-    "god_hint": "O carro nunca passa de 5% para baixo, e o serviço enche tudo antes de ligar.",
+    "god_hint": "O Max e o carro ficam indestrutíveis: a vida do carro fica sempre em 100%.",
     "harpoon_hint": "Tira a espera entre os tiros do arpão",
     "jump_hint": "Pulo 4x mais alto e subida em metros",
     "fury_hint": "Mantém a fúria sempre cheia",

@@ -31,7 +31,7 @@ CAR_REPAIR_RATE = 2.0     # percent per second: slow on purpose
 CAR_REPAIR = {"active": False, "last": None}
 HEAL_START, HEAL_RATE, HEAL_FULL = 900.0, 20.0, 1000.0   # automatic health: starts below 90%, 2% of 1000 a second
 HEAL = {"active": False, "last": None}
-CAR_GOD_FLOOR = 5.0   # godmode: the car never goes below this
+GOD_LOCKED = ("heal", "car")   # automatic modes that cannot run while godmode is on
 WAIT = 3.0
 WINDOW_SECS = 0.6          # one capture window for every pending lock
 WINDOW_GAP = 5.0           # minimum time between two windows
@@ -351,12 +351,15 @@ god_instr = None
 GOD = {"on": False, "last_log": 0.0, "synced": False}   # set by mm-fill god=on: re-armed when the game clears it, and the car is kept at 100
 
 def set_god(on):
-    """Godmode on its own; the jump is a separate mode. Godmode takes over the health, so the
-    slow automatic health mode is switched off when godmode goes on."""
+    """Godmode on its own; the jump is a separate mode. Godmode keeps the Max and the car
+    indestructible, so the slow automatic health and car repair modes are switched off when it
+    goes on."""
     GOD["on"] = bool(on)
     if on:
-        AUTO.pop("heal", None)
+        for name in GOD_LOCKED:
+            AUTO.pop(name, None)
         HEAL["active"] = False
+        CAR_REPAIR["active"] = False
 
 
 def set_jump(on):
@@ -521,8 +524,6 @@ def parse_request(names):
     want = list(EVERY) if not plain or "all" in plain else list(plain)
     if "all" in plain:
         want += [n for n in plain if n in EXTRA]
-    if "god" in want and opts.get("god", "").lower() == "on":
-        want += [n for n in EVERY if n not in want]       # god=on tops everything up first, like "all"
     return opts, plain, want
 
 # Map markers, for the build 76814792:5628a448 only (see spikes/map-markers/SPIKE.md). The game
@@ -980,10 +981,10 @@ def serve_fill(pid, mem):
         raw = opts.get("auto", "")
         valid = [lk.name for lk in LOCKS] + ["car", "heal"]
         picked = [n for n in raw.replace(",", " ").split()]
-        dropped = GOD["on"] and "heal" in picked
+        dropped = GOD["on"] and any(n in GOD_LOCKED for n in picked)
         if dropped:
-            picked = [n for n in picked if n != "heal"]
-            notes.append("auto: heal is off while god mode is on")
+            picked = [n for n in picked if n not in GOD_LOCKED]
+            notes.append("auto: car and heal are off while god mode is on")
         bad = [n for n in picked if n not in valid]
         if raw.lower() == "off":
             AUTO.clear()
@@ -1120,7 +1121,7 @@ def serve_fill(pid, mem):
             else:
                 mem.write(flag, bytes([wanted]))
                 set_god(wanted)
-                lines.append(f"god: {'on (Max invulnerable and rescued below 5%, car floor at 5%)' if wanted else 'off'}"
+                lines.append(f"god: {'on (Max and the car indestructible)' if wanted else 'off'}"
                              + (" (already)" if before == wanted else ""))
         except OSError:
             lines.append("god: godmode instruction not found (is the game open?)")
@@ -1327,26 +1328,25 @@ def heal_step(mem, now=None):
             continue
 
 def car_step(mem, now=None):
-    """Godmode keeps the car from going below CAR_GOD_FLOOR (it stays there and Chum repairs it).
-    The automatic repair is separate and works with or without godmode: once the car is below
-    CAR_REPAIR_START it gains CAR_REPAIR_RATE percent a second until it is full.
-    A destroyed car (0) is never revived."""
+    """Godmode keeps the car at 100: like the Max it cannot be destroyed. Without godmode the
+    automatic repair is slow: once the car is below CAR_REPAIR_START it gains CAR_REPAIR_RATE
+    percent a second until it is full. A destroyed car (0) is never revived."""
     now = time.time() if now is None else now
     addr = car_addr(mem)
     cur = read_struct(mem, addr, "<f")
-    level = cur
-    if GOD["on"] and 0.0 < cur < CAR_GOD_FLOOR:
-        level = CAR_GOD_FLOOR
-        mem.write(addr, struct.pack("<f", level))
     repair = CAR_REPAIR
-    if "car" in AUTO and 0.0 < level < CAR_FULL:
+    if GOD["on"]:
+        repair["active"] = False
+        if 0.0 < cur < CAR_FULL:
+            mem.write(addr, struct.pack("<f", CAR_FULL))
+    elif "car" in AUTO and 0.0 < cur < CAR_FULL:
         if not repair["active"]:
-            if level < CAR_REPAIR_START:
+            if cur < CAR_REPAIR_START:
                 repair["active"], repair["last"] = True, now
         else:
             dt = min(max(now - repair["last"], 0.0), 1.0)    # a menu or a load never jumps the car
             repair["last"] = now
-            new = min(CAR_FULL, level + CAR_REPAIR_RATE * dt)
+            new = min(CAR_FULL, cur + CAR_REPAIR_RATE * dt)
             mem.write(addr, struct.pack("<f", new))
             repair["active"] = new < CAR_FULL
     else:

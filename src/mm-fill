@@ -33,10 +33,11 @@ Outside "all" (they take a value):
             until you run fury=off. Restart the service and it goes back to off
   up[=N]    lifts Max N meters in 0.4 s (default 10, maximum 100), then he falls
   pos       shows Max's coordinates (read only)
-  god=on    first does the same as "all" (fills everything), then turns on: Max is
-            invulnerable and, if his health still drops below 5%, it goes back to
-            90%; the car takes normal damage but never goes below 5% (Chumbucket
-            repairs it). god=off turns it off; with no value it shows the state.
+  god=on    turns on godmode (it fills nothing): Max is invulnerable and, if his
+            health still drops below 5%, it goes back to 90%; the car is kept at
+            100%, so it cannot be destroyed. It turns off the slow car repair and
+            the automatic health modes (auto=car, auto=heal) and refuses them while
+            it is on. god=off turns it off; with no value it shows the state.
             The game sometimes zeroes the byte (cutscene, mission): the service
             turns it back on and notes it in the log (journalctl --user -u mm-guard).
             It may make enemies invulnerable too: test it and turn it off if so

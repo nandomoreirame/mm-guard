@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 import struct
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("mg", os.path.join(HERE, "..", "src", "mm-guard.py"))
@@ -228,7 +229,7 @@ def test_godmode_toggles_the_global_byte():
         assert "not found" in run_fill(tmp, mem, "god=on") and state() == 0
 
 
-def test_godmode_car_keeps_damage_but_never_goes_below_5():
+def test_godmode_keeps_the_car_at_100():
     mem, car = FakeMemory(SparseMem()), 0x70000
     mg.car_addr = lambda m: car
     def put(v):
@@ -239,13 +240,13 @@ def test_godmode_car_keeps_damage_but_never_goes_below_5():
     mg.CAR_REPAIR.update(active=False, last=None)
     mg.GOD["on"] = True
     put(60.0); mg.car_step(mem)
-    assert get() == 60.0                              # godmode no longer pins the car at 100: damage stays
-    put(20.0); mg.car_step(mem)
-    assert get() == 20.0                              # and nothing repairs it when the car mode is off
+    assert get() == 100.0                             # godmode: the car is indestructible, always at 100
     put(3.0); mg.car_step(mem)
-    assert get() == mg.CAR_GOD_FLOOR == 5.0           # never below 5%: stays there, Chum repairs it
+    assert get() == 100.0
+    put(100.0); mg.car_step(mem)
+    assert get() == 100.0
     put(0.0); mg.car_step(mem)
-    assert get() == 0.0                               # destroyed: left alone
+    assert get() == 0.0                               # already destroyed: never revived
     mg.GOD["on"] = False
 
 
@@ -286,27 +287,19 @@ def test_automatic_car_repair_is_slow_starts_below_90_and_goes_up_to_100():
         mg.CAR_REPAIR.update(active=False, last=None)
 
 
-def test_automatic_car_repair_also_works_while_godmode_is_on():
-    mem, car = FakeMemory(SparseMem()), 0x70000
-    real = mg.car_addr
-    mg.car_addr = lambda m: car
-    def put(v):
-        mem.put(car, struct.pack("<f", v))
-    def get():
-        return struct.unpack("<f", mem.read(car, 4))[0]
-    mg.GOD["on"] = True
-    mg.AUTO = {"car": True}
-    mg.CAR_REPAIR.update(active=False, last=None)
+def test_godmode_turns_the_car_and_health_modes_off():
+    import tempfile
+    mem = FakeMemory(SparseMem())
+    mg.AUTO = {"car": True, "heal": True, "nitro": True}
     try:
-        put(42.0); mg.car_step(mem, now=0.0)
-        mg.car_step(mem, now=1.0)
-        assert abs(get() - (42.0 + mg.CAR_REPAIR_RATE)) < 1e-3     # repairs, godmode or not
-        put(3.0); mg.car_step(mem, now=2.0)
-        assert get() >= mg.CAR_GOD_FLOOR                            # the 5% floor still holds
+        mg.set_god(True)
+        assert mg.AUTO == {"nitro": True}                   # enabling godmode drops both
+        with tempfile.TemporaryDirectory() as tmp:
+            out = run_fill(tmp, mem, "auto=car,heal,nitro")
+        assert mg.AUTO == {"nitro": True} and "car" in out, (out, mg.AUTO)   # and they cannot be turned on again
     finally:
-        mg.car_addr = real
         mg.GOD["on"] = False
-        mg.CAR_REPAIR.update(active=False, last=None)
+        mg.AUTO = {}
 
 
 def _heal_world(value):
@@ -359,7 +352,7 @@ def test_automatic_health_is_off_with_godmode_and_godmode_turns_it_off():
     mg.AUTO = {"heal": True, "car": True}
     try:
         mg.set_god(True)
-        assert mg.AUTO == {"car": True}                     # enabling godmode drops the health mode
+        assert mg.AUTO == {}                                # enabling godmode drops the health mode (and the car one)
         mg.AUTO["heal"] = True
         mg.heal_step(mem, now=0.0); mg.heal_step(mem, now=1.0)
         assert _heal_val(mem, obj) == 500.0                 # and while godmode is on it does nothing
@@ -381,7 +374,7 @@ def test_auto_request_refuses_the_health_mode_while_godmode_is_on():
     try:
         with tempfile.TemporaryDirectory() as tmp:
             out = run_fill(tmp, mem, "auto=heal,car")
-        assert "heal" in out and mg.AUTO == {"car": True}, (out, mg.AUTO)
+        assert "heal" in out and mg.AUTO == {}, (out, mg.AUTO)
     finally:
         mg.GOD["on"] = False
         mg.AUTO = {}
@@ -672,7 +665,7 @@ def test_god_mode_no_longer_touches_jump():
     mg.GOD["on"] = mg.JUMP["on"] = False
 
 
-def test_god_on_tops_everything_up_first_but_off_and_status_do_not():
+def test_god_on_does_not_fill_anything_and_off_and_status_do_not_either():
     import tempfile
     mem, instr, flag = FakeMemory(SparseMem()), 0x50000, 0x60000
     mem.put(instr - 7, b"\x0f\xb6\x05" + struct.pack("<i", flag - instr))
@@ -685,13 +678,12 @@ def test_god_on_tops_everything_up_first_but_off_and_status_do_not():
         lk.objs = []
     with tempfile.TemporaryDirectory() as tmp:
         out = run_fill(tmp, mem, "god=on")
+        assert "god:" in out and mg.GOD["on"]
         for name in ("water", "nitro", "rifle", "health", "thunder", "fuel", "car"):
-            assert name + ":" in out, name                      # every resource was attempted
-        assert "fury:" not in out and "scrap:" not in out        # but not the ones outside "all"
-        assert out.index("rifle:") < out.index("god:")           # first the fill, then godmode
+            assert name + ":" not in out, name                  # godmode alone fills nothing
         for later in ("god=off", "god"):
             out = run_fill(tmp, mem, later)
-            assert "water:" not in out and "god:" in out         # off and status leave the rest alone
+            assert "water:" not in out and "god:" in out
     mg.GOD["on"] = mg.JUMP["on"] = False
 
 

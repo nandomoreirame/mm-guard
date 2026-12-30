@@ -16,6 +16,7 @@ HINTS = {"fury": "fury_hint", "nitro": "auto_nitro_hint", "car": "auto_car_hint"
          "ammo": "auto_ammo_hint", "fuel": "auto_fuel_hint",
          "harpoon": "harpoon_hint", "heal": "auto_heal_hint"}
 AUTO_KEYS = ("nitro", "car", "ammo", "fuel", "heal")
+GOD_LOCKED = ("heal", "car")
 PLAIN_KEYS = ("god", "jump", "fury", "harpoon")
 
 
@@ -123,23 +124,25 @@ class ModesTab(Gtk.Box):
             self._auto = auto
             self.revealer.set_reveal_child(bool(modes.get("jump", False)))
             self._god = bool(modes.get("god", False))
-            self._update_heal()
+            self._update_locked()
         finally:
             self._syncing = False
 
-    def _update_heal(self):
-        """The automatic health mode is off, and cannot be turned on, while god mode is on."""
-        heal = self.switches["heal"]
-        if self._god and heal.get_active():
-            heal.set_active(False)
-        heal.set_sensitive(self._enabled and not self._god)
+    def _update_locked(self):
+        """The automatic health and car repair modes are off, and cannot be turned on, while god
+        mode is on."""
+        for key in GOD_LOCKED:
+            switch = self.switches[key]
+            if self._god and switch.get_active():
+                switch.set_active(False)
+            switch.set_sensitive(self._enabled and not self._god)
 
     def set_enabled(self, enabled):
         """Enable or disable every switch and the Rise row."""
         self._enabled = enabled
         for switch in self.switches.values():
             switch.set_sensitive(enabled)
-        self._update_heal()
+        self._update_locked()
         self.rise_spin.set_sensitive(enabled)
         self.rise_btn.set_sensitive(enabled)
 
@@ -149,9 +152,9 @@ class ModesTab(Gtk.Box):
         on = switch.get_active()
         if key == "god":
             self._god = on
-            self._syncing = True               # the service turns the health mode off by itself
+            self._syncing = True               # the service turns those modes off by itself
             try:
-                self._update_heal()
+                self._update_locked()
             finally:
                 self._syncing = False
         if key in AUTO_KEYS:

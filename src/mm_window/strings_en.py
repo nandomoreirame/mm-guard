@@ -82,7 +82,7 @@ STRINGS = {
     "map_hide_minefield": "Hide minefields",
     "map_hide_campcleared": "Hide dismantled camps",
     "map_hide_encounter": "Hide encounters",
-    "god_hint": "The car never drops below 5%, and the service tops everything up first.",
+    "god_hint": "Max and the car become indestructible: the car health stays at 100%.",
     "harpoon_hint": "Removes the wait between harpoon shots",
     "jump_hint": "4x higher jump and rise in meters",
     "fury_hint": "Keeps the fury meter full",
