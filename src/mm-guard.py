@@ -1192,7 +1192,8 @@ def serve_fill(pid, mem):
 HARPOON_VTABLE, HARPOON_RELOAD, HARPOON_MAXSANE = 0x14127F868, 0x1C4, 60.0
 HARPOON_DEFAULT = 5.3   # the time at the start of the game: given back when the object was already at 0
 HARPOON_LOOK, HARPOON_GAP = 15.0, 1.0   # seconds between heap scans when the object is lost, and between checks
-HARPOON = {"on": False, "obj": None, "orig": None, "next": 0.0}   # orig: the time to give back on "off"
+HARPOON_CHUNK, HARPOON_BUDGET = 8 << 20, 0.08   # one scan step reads chunks of this size, for about this many seconds
+HARPOON = {"on": False, "obj": None, "orig": None, "next": 0.0, "scan": None}   # orig: the time to give back on "off"
 
 def harpoon_ok(mem, obj):
     """The reload time of obj, when it is still the harpoon object and the value makes sense."""
@@ -1211,11 +1212,44 @@ def set_harpoon(on, mem=None):
                 mem.write(HARPOON["obj"] + HARPOON_RELOAD, struct.pack("<f", HARPOON["orig"]))
             except OSError:
                 pass
-    HARPOON.update(on=bool(on), obj=None, orig=None, next=0.0)
+    HARPOON.update(on=bool(on), obj=None, orig=None, next=0.0, scan=None)
 
 def stop_modes(mem):
     """Undo what the service changed in the game that no write keeps: a restart must not leave a mode half on."""
     set_harpoon(False, mem)
+
+def harpoon_scan_step(pid, mem):
+    """Look for the harpoon object a little at a time (about HARPOON_BUDGET seconds a call), so the
+    service keeps answering the window while it searches. Returns the address once found; None
+    while the search goes on (HARPOON["scan"] is set) or when the whole heap had nothing (it is None)."""
+    scan = HARPOON["scan"]
+    if scan is None:
+        chunks = []
+        for lo, hi, perms in BACKEND.regions(pid):
+            if "rw" not in perms:
+                continue
+            lo, hi = max(lo, SCAN_LO), min(hi, SCAN_HI)
+            chunks += [(a, min(HARPOON_CHUNK, hi - a)) for a in range(lo, hi, HARPOON_CHUNK)]
+        scan = HARPOON["scan"] = {"chunks": chunks, "pos": 0}
+    needle = struct.pack("<Q", HARPOON_VTABLE)
+    deadline = time.monotonic() + HARPOON_BUDGET
+    while scan["pos"] < len(scan["chunks"]):
+        start, size = scan["chunks"][scan["pos"]]
+        scan["pos"] += 1
+        try:
+            data = mem.read(start, size)
+        except OSError:
+            continue
+        i = data.find(needle)
+        while i != -1:
+            if (start + i) % 8 == 0 and harpoon_ok(mem, start + i) is not None:
+                HARPOON["scan"] = None
+                return start + i
+            i = data.find(needle, i + 1)
+        if time.monotonic() >= deadline:
+            return None
+    HARPOON["scan"] = None
+    return None
 
 def harpoon_step(pid, mem):
     """Keep the reload time at 0: find the object by its vtable and write again when the game resets it."""
@@ -1226,14 +1260,13 @@ def harpoon_step(pid, mem):
     if obj is not None and harpoon_ok(mem, obj) is None:
         obj = HARPOON["obj"] = None                       # the game made a new one (save loaded)
     if obj is None:
-        needle = struct.pack("<Q", HARPOON_VTABLE)
-        for addr in find_words(pid, mem, [needle], 8)[needle]:
-            if harpoon_ok(mem, addr) is not None:
-                obj, HARPOON["obj"], HARPOON["orig"] = addr, addr, None
-                break
-        if obj is None:
-            HARPOON["next"] = now + HARPOON_LOOK
-            return
+        addr = harpoon_scan_step(pid, mem)
+        if addr is None:
+            if HARPOON["scan"] is None:                   # the whole heap was read and nothing is there
+                HARPOON["next"] = now + HARPOON_LOOK
+            return                                        # else: keep going at the next turn of the loop
+        obj, HARPOON["obj"], HARPOON["orig"] = addr, addr, None
+        log(f"harpoon: found the reload time at {addr + HARPOON_RELOAD:#x}")
     t = harpoon_ok(mem, obj)
     if t == 0.0 and HARPOON["orig"] is None:
         HARPOON["orig"] = HARPOON_DEFAULT                 # found at 0: nothing to learn, "off" gives the default back
@@ -1357,7 +1390,7 @@ def reset_run_state():
     """Clear per-run capture state; AUTO survives because it is user configuration."""
     GOD["on"], GOD["synced"], FURY["on"], LIFT["on"] = False, False, False, False
     JUMP.update(on=False, rcx=None, addr=None, next_try=0.0, delay=5.0, cur=None, prev=None)
-    HARPOON.update(on=False, obj=None, orig=None, next=0.0)
+    HARPOON.update(on=False, obj=None, orig=None, next=0.0, scan=None)
     CAR_REPAIR.update(active=False, last=None)
     HEAL.update(active=False, last=None)
     MAP["held"].clear()
@@ -1431,7 +1464,8 @@ def guard(pid, once):
                 return
             if BACKEND.find_pid() != pid:
                 return
-            interval = 0.05 if GOD["on"] or LIFT["on"] or JUMP["on"] else 0.1 if FURY["on"] else 0.2
+            interval = (0.05 if GOD["on"] or LIFT["on"] or JUMP["on"] or HARPOON["scan"] else
+                        0.1 if FURY["on"] else 0.2)
             end = time.time() + interval
             while True:                       # a jump lasts a fraction of a second: look often
                 if JUMP["on"] and not once:

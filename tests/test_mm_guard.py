@@ -1505,7 +1505,7 @@ def _reload(mem, at):
 
 
 def _harpoon_reset():
-    mg.HARPOON.update(on=False, obj=None, orig=None, next=0.0)
+    mg.HARPOON.update(on=False, obj=None, orig=None, next=0.0, scan=None)
 
 
 def test_harpoon_mode_zeroes_the_reload_time_and_off_gives_it_back():
@@ -1566,6 +1566,44 @@ def test_harpoon_mode_gives_back_the_default_time_when_it_found_the_time_already
         assert _reload(mem, at) == 0.0 and abs(mg.HARPOON["orig"] - 5.3) < 1e-6
         mg.set_harpoon(False, mem)
         assert abs(_reload(mem, at) - 5.3) < 1e-6
+    finally:
+        _harpoon_reset()
+
+
+def test_harpoon_scan_is_spread_over_many_steps_so_the_service_keeps_answering():
+    mem, at = _harpoon_world(5.3, at=0x80003100)      # the object sits in the fourth chunk
+    _harpoon_reset()
+    real = (mg.HARPOON_CHUNK, mg.HARPOON_BUDGET)
+    mg.HARPOON_CHUNK, mg.HARPOON_BUDGET = 0x1000, 0.0   # one chunk a step, no matter the time
+    reads = []
+    real_read = mem.read
+    mem.read = lambda a, n: (reads.append(n), real_read(a, n))[1]
+    try:
+        mg.set_harpoon(True)
+        found_at = None
+        for step in range(1, 12):
+            reads.clear()
+            mg.harpoon_step(1, mem)
+            assert sum(n for n in reads if n >= 0x1000) <= 0x1000, (step, reads)   # at most one chunk read
+            if mg.HARPOON["obj"] is not None:
+                found_at = step
+                break
+        assert found_at is not None and found_at >= 3, found_at      # not in the first step: it took a few
+        assert _reload(mem, at) == 0.0                                  # and it still removes the wait
+    finally:
+        mg.HARPOON_CHUNK, mg.HARPOON_BUDGET = real
+        _harpoon_reset()
+
+
+def test_harpoon_scan_waits_before_looking_again_when_nothing_was_found():
+    mem, at = _harpoon_world(5.3)
+    mem.put(at, bytes(8))                              # there is no harpoon object at all
+    _harpoon_reset()
+    try:
+        mg.set_harpoon(True)
+        mg.harpoon_step(1, mem)
+        assert mg.HARPOON["obj"] is None and mg.HARPOON["next"] > time.time() + 5   # no scan every loop
+        assert mg.HARPOON["scan"] is None
     finally:
         _harpoon_reset()
 
