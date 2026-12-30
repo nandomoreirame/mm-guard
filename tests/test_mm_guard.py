@@ -1212,13 +1212,13 @@ def test_weapon_objects_add_the_loaded_count_without_equipping_anything():
         reset()
 
 
-def test_ammo_target_is_the_total_so_the_bag_is_filled_without_the_magazine():
+def test_ammo_target_is_the_real_total_so_the_bag_is_99_minus_what_is_loaded():
     import tempfile
     mem, base, data, weapon = _weapon_world()
     data(base + 0x1000, "shotgun", 3.0)
-    weapon(base + 0x2000, base + 0x1000, 2)
+    weapon(base + 0x2000, base + 0x1000, 2)                # 2 loaded of 3
     data(base + 0x1800, "rifle", 4.0)
-    weapon(base + 0x2800, base + 0x1800, 4)
+    weapon(base + 0x2800, base + 0x1800, 3)                # one shot fired: 3 loaded of 4
     mg.BACKEND = FakeBackend(FakeMemory(SparseMem()))
     mg.BACKEND.regions_list = [(base, base + 0x4000, "rw-p")]
     locks = {n: next(l for l in mg.LOCKS if l.name == n) for n in mg.AMMO_NAMES}
@@ -1228,15 +1228,21 @@ def test_ammo_target_is_the_total_so_the_bag_is_filled_without_the_magazine():
             lk.objs, lk.next_look = [], 0.0
         mg.AMMO_OBJ.update(pid=None, objs={}, next_scan=0.0)
         mg.AMMO_SEEN["names"].clear()
+
+    def bag():
+        return {n: struct.unpack("<H", mem.read(lk.objs[0] + 4, 2))[0] for n, lk in locks.items()}
     reset()
     try:
         got = mg.status_payload(1, mem, fresh=True)["values"]["ammo"]
-        assert (got["shotgun"]["max"], got["rifle"]["max"], got["thunder"]["max"]) == (96, 95, 99)
+        assert (got["shotgun"]["max"], got["rifle"]["max"], got["thunder"]["max"]) == (97, 96, 99)
         with tempfile.TemporaryDirectory() as tmp:
             run_fill(tmp, mem, "shotgun rifle thunder")
-        bag = {n: struct.unpack("<H", mem.read(lk.objs[0] + 4, 2))[0] for n, lk in locks.items()}
-        assert bag == {"shotgun": 96, "rifle": 95, "thunder": 99}, bag      # bag + magazine = 99
-        assert mg.ammo_bag_target(mem, "thunder") == 99 and mg.ammo_bag_target(mem, "shotgun") == 96
+        assert bag() == {"shotgun": 97, "rifle": 96, "thunder": 99}, bag()      # bag + loaded = 99
+        mem.put(base + 0x2800 + 0x370, struct.pack("<I", 2))                     # another shot
+        with tempfile.TemporaryDirectory() as tmp:
+            run_fill(tmp, mem, "rifle")
+        assert bag()["rifle"] == 97                                              # still 99 in total
+        assert mg.ammo_bag_target(mem, "thunder") == 99 and mg.ammo_bag_target(mem, "shotgun") == 97
     finally:
         reset()
 

@@ -91,8 +91,8 @@ LOCKS = [
          trigger=50.0, min_val=1.0, full=1000.0, scan=True, maxsane=2000.0,
          hint="try again in a few seconds"),
     # shotgun: same table and instruction; id 0xA83A99C8 (seen in the ammo spike dump).
-    # Refill target is 99 for every weapon, counting the magazine: the bag gets 99 minus the magazine
-    # size (ammo_bag_target). The belt tops out at 7/15/15 (levels 1..5), but the game does not clamp
+    # Refill target is 99 for every weapon, counting what is loaded: the bag gets 99 minus the shells in
+    # the weapon right now (ammo_bag_target). The belt tops out at 7/15/15 (levels 1..5), but the game does not clamp
     # what we write: 99 was written and kept, and it counts down as it is used.
     Lock("shotgun", "C3 0F B7 40 04 C3", "rax", 0x4, 99, {0: 0xA83A99C8},
          fmt="<H", skip=1, hint="open the weapons inventory"),
@@ -801,14 +801,15 @@ def update_ammo_objects(pid, mem, ammo, fresh=False, box=None):
         got = weapon_state(mem, name, obj)
         if got is not None and name in ammo:
             ammo[name]["loaded"], ammo[name]["cap"] = got
-            ammo[name]["max"] = AMMO_MAX[name] - got[1]       # the card adds the magazine back
+            ammo[name]["max"] = AMMO_MAX[name] - got[0]       # bag target: loaded shells make up the rest
 
 def ammo_bag_target(mem, name):
-    """What to write in the bag so that bag plus magazine make the total target (99): the bag
-    target is 99 minus the magazine size when the weapon object is known, else the whole 99."""
+    """What to write in the bag so that bag plus what is loaded right now make the total target
+    (99): 99 minus the shells in the weapon when its object is known, else the whole 99. It
+    follows every shot, so the total stays at 99."""
     obj = AMMO_OBJ["objs"].get(name)
     got = weapon_state(mem, name, obj) if obj else None
-    return AMMO_MAX[name] - got[1] if got else AMMO_MAX[name]
+    return AMMO_MAX[name] - got[0] if got else AMMO_MAX[name]
 
 def find_ammo(pid, mem, box=None):
     """Give the ammo locks the objects of the live table when they have none."""
