@@ -74,9 +74,10 @@ LOCKS = [
     Lock("water", "F3 0F 10 41 0C 48 8B", "rcx", 0xC, 900.0, {8: 8},
          trigger=100.0, cond=("rdi", 0x48), full=1000.0, hint="get out of the car and look at the canteen",
          scan=True, scan_fp={0: 0xC5326494, 8: 8}),
-    # nitro: object with marker 0x8D5613DD at +0x38; float charge, max about 4; spends down to 1 charge, then back to 4
+    # nitro: object with marker 0x8D5613DD at +0x38; float charge, max about 4; the automatic mode waits until
+    # no whole charge is left (below 1.0), then completes it to the capacity the game showed
     Lock("nitro", "0F 29 74 24 20 48 8B 3B", "rcx", 0x0, 4.0, {0x38: 0x8D5613DD},
-         trigger=1.5, multi=True, min_val=0.01, scan=True, hint="get in a vehicle with nitro"),
+         trigger=1.0, multi=True, min_val=0.01, scan=True, hint="get in a vehicle with nitro"),
     # rifle ammo: entry {id 0x33F90C70, u16 count} in the 8-byte ammo table (same
     # instruction as the Thunderpoon). Refill target 99.
     Lock("rifle", "C3 0F B7 40 04 C3", "rax", 0x4, 99, {0: 0x33F90C70},
