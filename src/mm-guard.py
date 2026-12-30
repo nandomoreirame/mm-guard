@@ -29,6 +29,8 @@ CAR_OFFS = [0x740, 0x0, 0x20, 0xBD8, 0x298, 0x128, 0x2A0]   # applied in this or
 CAR_REPAIR_START = 90.0   # the automatic repair starts below this and goes on up to 100
 CAR_REPAIR_RATE = 2.0     # percent per second: slow on purpose
 CAR_REPAIR = {"active": False, "last": None}
+HEAL_START, HEAL_RATE, HEAL_FULL = 900.0, 20.0, 1000.0   # automatic health: starts below 90%, 2% of 1000 a second
+HEAL = {"active": False, "last": None}
 CAR_GOD_FLOOR = 5.0   # godmode: the car never goes below this
 WAIT = 3.0
 WINDOW_SECS = 0.6          # one capture window for every pending lock
@@ -349,8 +351,12 @@ god_instr = None
 GOD = {"on": False, "last_log": 0.0, "synced": False}   # set by mm-fill god=on: re-armed when the game clears it, and the car is kept at 100
 
 def set_god(on):
-    """Godmode on its own; the jump is a separate mode."""
+    """Godmode on its own; the jump is a separate mode. Godmode takes over the health, so the
+    slow automatic health mode is switched off when godmode goes on."""
     GOD["on"] = bool(on)
+    if on:
+        AUTO.pop("heal", None)
+        HEAL["active"] = False
 
 
 def set_jump(on):
@@ -972,12 +978,18 @@ def serve_fill(pid, mem):
             notes.append("fury: continuous mode on (always full until fury=off)")
     if "auto" in plain:
         raw = opts.get("auto", "")
-        valid = [lk.name for lk in LOCKS] + ["car"]
+        valid = [lk.name for lk in LOCKS] + ["car", "heal"]
         picked = [n for n in raw.replace(",", " ").split()]
+        dropped = GOD["on"] and "heal" in picked
+        if dropped:
+            picked = [n for n in picked if n != "heal"]
+            notes.append("auto: heal is off while god mode is on")
         bad = [n for n in picked if n not in valid]
         if raw.lower() == "off":
             AUTO.clear()
             notes.append("auto: off")
+        elif not picked and dropped:
+            pass                               # only the health mode was asked for: nothing else to change
         elif not picked:
             notes.append(f"auto: give names (use: {' '.join(valid)} or auto=off)")
         elif bad:
@@ -1279,6 +1291,41 @@ def active_auto():
     """Godmode also keeps the Max's health from dying (the 5% rescue of the health lock)."""
     return set(AUTO) | {"health"} if GOD["on"] else set(AUTO)
 
+def scan_auto():
+    """What the service looks for in memory: the locks that write, plus the health object for the
+    slow automatic health mode (which never goes through the health lock's refill)."""
+    return active_auto() | {"health"} if "heal" in AUTO else active_auto()
+
+def heal_step(mem, now=None):
+    """Automatic health: below HEAL_START it gains HEAL_RATE a second until it is full. Off in
+    godmode (godmode has its own rescue). A dead Max (0) is never revived."""
+    now = time.time() if now is None else now
+    lk = next(x for x in LOCKS if x.name == "health")
+    heal = HEAL
+    if "heal" not in AUTO or GOD["on"]:
+        heal["active"] = False
+        return
+    for o in list(lk.objs):
+        try:
+            if not obj_ok(mem, lk, o):
+                continue
+            cur = read_val(mem, lk, o)
+            if not 1.0 <= cur < HEAL_FULL or cur > lk.maxsane:
+                heal["active"] = False
+                return
+            if not heal["active"]:
+                if cur < HEAL_START:
+                    heal["active"], heal["last"] = True, now
+                return
+            dt = min(max(now - heal["last"], 0.0), 1.0)      # a menu or a load never jumps the health
+            heal["last"] = now
+            new = min(HEAL_FULL, cur + HEAL_RATE * dt)
+            mem.write(o + lk.off, struct.pack(lk.fmt, new))
+            heal["active"] = new < HEAL_FULL
+            return
+        except (OSError, struct.error):
+            continue
+
 def car_step(mem, now=None):
     """Godmode keeps the car from going below CAR_GOD_FLOOR (it stays there and Chum repairs it).
     The automatic repair is separate and works with or without godmode: once the car is below
@@ -1312,6 +1359,7 @@ def reset_run_state():
     JUMP.update(on=False, rcx=None, addr=None, next_try=0.0, delay=5.0, cur=None, prev=None)
     HARPOON.update(on=False, obj=None, orig=None, next=0.0)
     CAR_REPAIR.update(active=False, last=None)
+    HEAL.update(active=False, last=None)
     MAP["held"].clear()
     AMMO_SEEN["names"].clear()
     MAP["loaded"] = None
@@ -1353,7 +1401,9 @@ def guard(pid, once):
                     print(f"car health {cur} at {addr:#x}")
             except OSError:
                 pass                      # chain not valid right now (loading, menu)
-            eff = active_auto()
+            if not once:
+                heal_step(mem)
+            eff = scan_auto()
             now = time.time()
             for lk in LOCKS:
                 if lk.scan and lk.name in eff and now >= lk.next_scan and needs_capture(mem, lk):

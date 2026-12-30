@@ -680,6 +680,14 @@ def main(argv=None):
         win.apply_status(win.client.status(), True)
         assert tab.switches["god"].get_active() is False
         assert len(commands()) == before
+        assert tab.switches["heal"].get_sensitive()          # the health mode: free without god mode
+        tab.switches["heal"].set_active(True)
+        assert commands()[-1].startswith("auto=") and "heal" in commands()[-1], commands()[-1]
+        tab.switches["god"].set_active(True)                 # god mode takes it over
+        assert not tab.switches["heal"].get_active() and not tab.switches["heal"].get_sensitive()
+        win.fake_transport.modes["god"] = False
+        win.apply_status(win.client.status(), True)
+        assert tab.switches["heal"].get_sensitive()
         print("SMOKE_OK modes-tab", flush=True)
 
     def _finish_smoke(app, win):

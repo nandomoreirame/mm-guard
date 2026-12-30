@@ -7,14 +7,15 @@ from gi.repository import Gtk
 
 from mm_window import i18n, views
 
-SWITCHES = (("god", "mode_god"), ("fury", "mode_fury"), ("ammo", "mode_auto_ammo"),
+SWITCHES = (("god", "mode_god"), ("fury", "mode_fury"), ("heal", "mode_auto_heal"),
+            ("ammo", "mode_auto_ammo"),
             ("car", "mode_auto_car"), ("fuel", "mode_auto_fuel"),
             ("nitro", "mode_auto_nitro"), ("harpoon", "mode_harpoon"),
             ("jump", "mode_jump"))
 HINTS = {"fury": "fury_hint", "nitro": "auto_nitro_hint", "car": "auto_car_hint",
          "ammo": "auto_ammo_hint", "fuel": "auto_fuel_hint",
-         "harpoon": "harpoon_hint"}
-AUTO_KEYS = ("nitro", "car", "ammo", "fuel")
+         "harpoon": "harpoon_hint", "heal": "auto_heal_hint"}
+AUTO_KEYS = ("nitro", "car", "ammo", "fuel", "heal")
 PLAIN_KEYS = ("god", "jump", "fury", "harpoon")
 
 
@@ -26,6 +27,7 @@ class ModesTab(Gtk.Box):
         self.add_css_class("mmw-body")
         self._on_mode, self._on_auto, self._on_up = on_mode, on_auto, on_up
         self._syncing = False
+        self._enabled, self._god = True, False
         self._auto = []
         self.switches = {}
         for index, (key, label) in enumerate(SWITCHES):
@@ -120,13 +122,24 @@ class ModesTab(Gtk.Box):
                     self.switches[key].set_active(want)
             self._auto = auto
             self.revealer.set_reveal_child(bool(modes.get("jump", False)))
+            self._god = bool(modes.get("god", False))
+            self._update_heal()
         finally:
             self._syncing = False
 
+    def _update_heal(self):
+        """The automatic health mode is off, and cannot be turned on, while god mode is on."""
+        heal = self.switches["heal"]
+        if self._god and heal.get_active():
+            heal.set_active(False)
+        heal.set_sensitive(self._enabled and not self._god)
+
     def set_enabled(self, enabled):
         """Enable or disable every switch and the Rise row."""
+        self._enabled = enabled
         for switch in self.switches.values():
             switch.set_sensitive(enabled)
+        self._update_heal()
         self.rise_spin.set_sensitive(enabled)
         self.rise_btn.set_sensitive(enabled)
 
@@ -134,6 +147,13 @@ class ModesTab(Gtk.Box):
         if self._syncing:
             return
         on = switch.get_active()
+        if key == "god":
+            self._god = on
+            self._syncing = True               # the service turns the health mode off by itself
+            try:
+                self._update_heal()
+            finally:
+                self._syncing = False
         if key in AUTO_KEYS:
             self._on_auto(key, on, self._auto)
         else:

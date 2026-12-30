@@ -309,6 +309,84 @@ def test_automatic_car_repair_also_works_while_godmode_is_on():
         mg.CAR_REPAIR.update(active=False, last=None)
 
 
+def _heal_world(value):
+    mem = FakeMemory(SparseMem())
+    lk = next(l for l in mg.LOCKS if l.name == "health")
+    obj = 0x20000
+    mem.put(obj, struct.pack("<II", 0x41289298, 1))
+    mem.put(obj + 0x1C, struct.pack("<f", value))
+    lk.objs = [obj]
+    mg.HEAL.update(active=False, last=None)
+    return mem, lk, obj
+
+
+def _heal_val(mem, obj):
+    return struct.unpack("<f", mem.read(obj + 0x1C, 4))[0]
+
+
+def test_automatic_health_is_slow_starts_below_90_and_goes_up_to_100():
+    mem, lk, obj = _heal_world(950.0)
+    mg.GOD["on"] = False
+    mg.AUTO = {"heal": True}
+    try:
+        mg.heal_step(mem, now=0.0)
+        assert _heal_val(mem, obj) == 950.0                 # above 90%: untouched
+        mem.put(obj + 0x1C, struct.pack("<f", 800.0))
+        mg.heal_step(mem, now=1.0)
+        assert _heal_val(mem, obj) == 800.0                 # starts here: no jump
+        mg.heal_step(mem, now=2.0)
+        assert abs(_heal_val(mem, obj) - (800.0 + mg.HEAL_RATE)) < 1e-3   # 2% of 1000 a second
+        now = 2.0
+        while _heal_val(mem, obj) < 1000.0 and now < 100:   # keeps going past 90% until full
+            now += 1.0
+            mg.heal_step(mem, now=now)
+        assert _heal_val(mem, obj) == 1000.0 and not mg.HEAL["active"]
+        mem.put(obj + 0x1C, struct.pack("<f", 700.0)); mg.heal_step(mem, now=now + 1.0)
+        mg.heal_step(mem, now=now + 60.0)                   # a long gap never jumps more than a second
+        assert _heal_val(mem, obj) <= 700.0 + mg.HEAL_RATE + 1e-3
+        mem.put(obj + 0x1C, struct.pack("<f", 0.0)); mg.heal_step(mem, now=now + 61.0)
+        assert _heal_val(mem, obj) == 0.0                   # dead stays dead
+        mem.put(obj + 0x1C, struct.pack("<f", 500.0)); mem.put(obj, struct.pack("<II", 0, 1))
+        mg.heal_step(mem, now=now + 62.0); mg.heal_step(mem, now=now + 63.0)
+        assert _heal_val(mem, obj) == 500.0                 # not the health object any more: untouched
+    finally:
+        lk.objs = []
+        mg.HEAL.update(active=False, last=None)
+
+
+def test_automatic_health_is_off_with_godmode_and_godmode_turns_it_off():
+    mem, lk, obj = _heal_world(500.0)
+    mg.AUTO = {"heal": True, "car": True}
+    try:
+        mg.set_god(True)
+        assert mg.AUTO == {"car": True}                     # enabling godmode drops the health mode
+        mg.AUTO["heal"] = True
+        mg.heal_step(mem, now=0.0); mg.heal_step(mem, now=1.0)
+        assert _heal_val(mem, obj) == 500.0                 # and while godmode is on it does nothing
+        mg.set_god(False)
+        mg.AUTO = {"heal": True}
+        assert "health" in mg.scan_auto() and "health" not in mg.active_auto()   # scanned, never refilled by the lock
+    finally:
+        mg.GOD["on"] = False
+        lk.objs = []
+        mg.AUTO = {}
+        mg.HEAL.update(active=False, last=None)
+
+
+def test_auto_request_refuses_the_health_mode_while_godmode_is_on():
+    import tempfile
+    mem = FakeMemory(SparseMem())
+    mg.AUTO = {}
+    mg.GOD["on"] = True
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = run_fill(tmp, mem, "auto=heal,car")
+        assert "heal" in out and mg.AUTO == {"car": True}, (out, mg.AUTO)
+    finally:
+        mg.GOD["on"] = False
+        mg.AUTO = {}
+
+
 def test_godmode_rescues_the_max_below_5_percent_only():
     mem = FakeMemory(SparseMem())
     lk = next(l for l in mg.LOCKS if l.name == "health")
