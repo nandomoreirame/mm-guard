@@ -186,6 +186,15 @@ class Window(Adw.ApplicationWindow):
         self.map_tab.refresh({})
         self._update_actions()
         cursor.apply_pointer(self)
+        self._open_page(os.environ.get("MM_WINDOW_PAGE"))
+
+    def _open_page(self, page):
+        """Start on a page (the dev preview sets MM_WINDOW_PAGE); unknown names are ignored."""
+        if page == "service":
+            self._on_service_btn(None)
+        for button in self.tab_buttons:
+            if button.mmw_page == page:
+                button.set_active(True)
 
     def _on_tab(self, button, page):
         if button.get_active():
@@ -445,7 +454,9 @@ def main(argv=None):
         runner = client_mod.Runner()
         worker = client_mod.Worker()
     control = client_mod.ServiceControl(runner, worker)
-    flags = (Gio.ApplicationFlags.NON_UNIQUE if smoke
+    # a dev preview must not join an installed window of the same application id
+    dev = os.environ.get("MM_WINDOW_DEV") == "1"
+    flags = (Gio.ApplicationFlags.NON_UNIQUE if smoke or dev
              else Gio.ApplicationFlags.DEFAULT_FLAGS)
     app = Adw.Application(application_id=APP_ID, flags=flags)
 
