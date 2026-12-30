@@ -1,0 +1,7 @@
+.claude/
+.venv-spike/
+build/
+dist/
+docs/plans/
+docs/specs/
+AGENTS.md
