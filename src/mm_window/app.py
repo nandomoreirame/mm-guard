@@ -542,6 +542,14 @@ def main(argv=None):
         after = [s for s in win.fake_transport.seen][before:]
         assert after == ["status=fresh"], after   # a read only: no fill command
         assert win.refresh_btn.get_sensitive()
+        tab = win.resources_tab                            # a new game: no vehicle yet
+        tab.refresh({"scrap": {"value": 3.0, "max": 999999.0}})
+        for key in ("car", "fuel", "nitro"):
+            assert not tab.tiles[key].fill_btn.get_sensitive(), key
+            assert tab.tiles[key].value_label.get_label() == i18n.tr("tile_locked")
+        assert tab.tiles["health"].fill_btn.get_sensitive()
+        win.apply_status(win.client.status(), True)         # a car reads again: unlocked
+        assert all(tab.tiles[k].fill_btn.get_sensitive() for k in ("car", "fuel", "nitro"))
         print("SMOKE_OK resources-tab", flush=True)
 
     def _smoke_map_tab(win):

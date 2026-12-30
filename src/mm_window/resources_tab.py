@@ -22,6 +22,7 @@ class Tile(Gtk.Button):
         self.set_child(inner)
         self.fill_btn = self   # the card itself is the click target
         self.key = key
+        self._enabled, self._locked = True, False
         self.set_vexpand(True)
         self.add_css_class("mmw-tile")
         head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
@@ -90,6 +91,19 @@ class Tile(Gtk.Button):
 
     def refresh_from(self, tile):
         """Update percent (or the ammo rows) and the bar without rebuilding."""
+        self._locked = bool(tile.get("locked"))
+        self._update_sensitive()
+        if self._locked:
+            self.ammo_rows.set_visible(False)
+            self.value_label.get_parent().set_visible(True)
+            self.value_label.set_label(i18n.tr("tile_locked"))
+            self.value_label.remove_css_class("mmw-value")
+            self.value_label.remove_css_class("mmw-value-low")
+            self.value_label.add_css_class("mmw-no-reading")
+            self.bar.set_visible(False)
+            self._set_segments(None, False)
+            self._set_bar(0, False)
+            return
         if tile.get("plain", False):
             self._refresh_ammo(tile)
             return
@@ -178,7 +192,12 @@ class Tile(Gtk.Button):
 
     def set_enabled(self, enabled):
         """Enable or disable the reload button."""
-        self.fill_btn.set_sensitive(enabled)
+        self._enabled = enabled
+        self._update_sensitive()
+
+    def _update_sensitive(self):
+        """A locked card (no vehicle yet) never fills, whatever the service state."""
+        self.fill_btn.set_sensitive(self._enabled and not self._locked)
 
 
 class ScrapRow(Gtk.Box):

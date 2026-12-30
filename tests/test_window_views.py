@@ -37,6 +37,20 @@ def test_water_and_fuel_read_but_ammo_never_does():
     assert ammo["bar"] == 0
 
 
+def test_vehicle_tiles_are_locked_in_a_new_game_until_a_car_reads():
+    new_game = views.resource_tiles({"scrap": {"value": 3.0, "max": 999999.0}})
+    assert [t["key"] for t in new_game if t["locked"]] == ["car", "fuel", "nitro"]
+    assert not by_key(new_game, "health")["locked"]                    # unreadable, not locked
+    driving = views.resource_tiles({"scrap": {"value": 3.0, "max": 999999.0},
+                                    "car": {"value": 80.0, "max": 100.0}})
+    assert not any(t["locked"] for t in driving)
+    assert not any(t["locked"] for t in views.resource_tiles({}))      # no world yet: no reading only
+    part = views.resource_tiles({"scrap": {"value": 3.0, "max": 999999.0},
+                                 "car": {"value": 80.0, "max": 100.0},
+                                 "fuel": {"value": 20.0, "max": 44.0}})
+    assert not by_key(part, "nitro")["locked"]                         # a car exists: just no reading
+
+
 def test_ammo_row_adds_the_loaded_count_when_the_weapon_is_known():
     tiles = views.resource_tiles({"ammo": {
         "shotgun": {"value": 5, "max": 7, "loaded": 3, "cap": 3},

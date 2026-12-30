@@ -43,12 +43,33 @@ def nitro_segments(value, top):
     return [max(0.0, min(1.0, value - i)) for i in range(count)]
 
 
+VEHICLE_TILES = ("car", "fuel", "nitro")
+
+
+def vehicles_locked(values):
+    """True in a new game: the world reads (health, water, scrap or ammo) but there is no car yet.
+
+    The car, its fuel and its boost only exist once the game hands the player a vehicle.
+    """
+    world = any(key in values for key in ("health", "water", "scrap", "ammo"))
+    return world and "car" not in values
+
+
 def resource_tiles(values):
     """One tile dict per resource in grid order.
 
     Tiles without a reading (and ammo, which never reads)
-    carry reading False and no number.
+    carry reading False and no number. The car, fuel and boost tiles are locked while the
+    player has no vehicle yet.
     """
+    locked = vehicles_locked(values)
+    tiles = _resource_tiles(values)
+    for tile in tiles:
+        tile["locked"] = locked and tile["key"] in VEHICLE_TILES and not tile["reading"]
+    return tiles
+
+
+def _resource_tiles(values):
     tiles = []
     for key in TILE_ORDER:
         if key == "ammo":

@@ -34,6 +34,7 @@ STRINGS = {
     "service_process": "Process",
     "service_values": "Values",
     "no_reading": "No reading",
+    "tile_locked": "Locked",
     "service_install": "Installation",
     "service_install_warning": "Asks for the system password",
     "service_reinstall": "Reinstall",
