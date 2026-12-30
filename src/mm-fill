@@ -21,7 +21,7 @@ Resources (default: all):
   water     canteen water (1000)
   car       Magnum Opus health (100)
   fuel      car fuel (the tank size the game showed)
-  nitro     car nitro (the charges the game showed)
+  nitro     car boost, called nitro here (the charges the game showed)
   rifle     rifle ammo in the bag (15)
   shotgun   shotgun ammo in the bag (7)
   thunder   Thunderpoon charges in the bag (15)

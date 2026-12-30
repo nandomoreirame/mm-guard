@@ -1,4 +1,4 @@
-"""Modes tab: seven switches reflecting the service, plus the Rise row."""
+"""Modes tab: seven switches reflecting the service, plus the Rise row under the last one."""
 
 import gi
 
@@ -7,9 +7,11 @@ from gi.repository import Gtk
 
 from mm_window import i18n, views
 
-SWITCHES = (("god", "mode_god"), ("jump", "mode_jump"), ("fury", "mode_fury"),
-            ("nitro", "mode_auto_nitro"), ("car", "mode_auto_car"),
-            ("ammo", "mode_auto_ammo"), ("fuel", "mode_auto_fuel"))
+SWITCHES = (("god", "mode_god"), ("fury", "mode_fury"), ("ammo", "mode_auto_ammo"),
+            ("car", "mode_auto_car"), ("fuel", "mode_auto_fuel"),
+            ("nitro", "mode_auto_nitro"), ("jump", "mode_jump"))
+HINTS = {"fury": "fury_hint", "nitro": "auto_nitro_hint", "car": "auto_car_hint",
+         "ammo": "auto_ammo_hint", "fuel": "auto_fuel_hint"}
 AUTO_KEYS = ("nitro", "car", "ammo", "fuel")
 PLAIN_KEYS = ("god", "jump", "fury")
 
@@ -30,6 +32,8 @@ class ModesTab(Gtk.Box):
                     orientation=Gtk.Orientation.VERTICAL, spacing=8)
                 section.set_vexpand(True)
                 section.add_css_class("mmw-mode-section")
+                if key == "jump":
+                    section.add_css_class("mmw-mode-section-last")
                 row = Gtk.Box(
                     orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
                 left = Gtk.Box(
@@ -79,13 +83,18 @@ class ModesTab(Gtk.Box):
                 continue
             row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
             row.set_vexpand(True)
-            row.add_css_class(
-                "mmw-mode-row-last" if index == len(SWITCHES) - 1
-                else "mmw-mode-row")
+            row.add_css_class("mmw-mode-row")
+            left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+            left.set_hexpand(True)
+            left.set_valign(Gtk.Align.CENTER)
             text = Gtk.Label(label=i18n.tr(label).upper(), xalign=0)
-            text.set_hexpand(True)
             text.add_css_class("mmw-mode-title-sm")
-            row.append(text)
+            left.append(text)
+            hint = Gtk.Label(label=i18n.tr(HINTS[key]), xalign=0)
+            hint.set_wrap(True)
+            hint.add_css_class("mmw-mode-desc")
+            left.append(hint)
+            row.append(left)
             switch = Gtk.Switch()
             switch.set_valign(Gtk.Align.CENTER)
             switch.add_css_class("mmw-switch")

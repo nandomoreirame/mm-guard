@@ -414,7 +414,10 @@ spinbutton.mmw-field button:hover {{
 /* Modes Tab */
 .mmw-mode-section {{
     border-bottom: 1px solid {BORDER};
-    padding: 6px 0 8px 0;
+    padding: 4px 0 6px 0;
+}}
+.mmw-mode-section-last {{
+    border-bottom: none;
 }}
 .mmw-mode-row {{
     border-bottom: 1px solid {ROW_DIVIDER};
