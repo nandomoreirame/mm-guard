@@ -76,6 +76,8 @@ def test_ammo_tile_shows_three_counts_without_a_bar():
         "rifle": {"value": 7.0, "max": 10.0}}})
     assert by_key(part, "ammo")["rows"] == [("Rifle", "7/10")]     # weapons not owned are not listed
     assert views.command_for("ammo") == "rifle shotgun thunder"
+    assert views.command_for("ammo", {"shotgun": {}}) == "shotgun"          # only what is owned
+    assert views.command_for("ammo", {"rifle": {}, "shotgun": {}}) == "shotgun rifle"
 
 
 def test_percent_follows_the_max_the_service_reports():

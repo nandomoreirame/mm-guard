@@ -515,7 +515,7 @@ def main(argv=None):
         tab.scrap.step_buttons[2].emit("clicked")
         seen = [s for s in win.fake_transport.seen if not s.startswith("status")]
         assert seen == ["all", "health", "nitro", "car",
-                        "water", "fuel", "rifle shotgun thunder", "scrap=5000"], seen
+                        "water", "fuel", "shotgun rifle thunder", "scrap=5000"], seen
         for key in ("water", "fuel"):
             label = tab.tiles[key].value_label.get_label()
             assert label == i18n.tr("no_reading"), (key, label)

@@ -258,6 +258,7 @@ class ResourcesTab(Gtk.Box):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         self.add_css_class("mmw-body")
         self._on_command = on_command
+        self._ammo = {}                      # the weapons the service reports as owned
         top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self.fill_btn = Gtk.Button(label=i18n.tr("fill_all").upper())
         self.fill_btn.add_css_class("mmw-primary")
@@ -288,7 +289,7 @@ class ResourcesTab(Gtk.Box):
         self.tiles = {}
         for index, key in enumerate(views.TILE_ORDER):
             tile = Tile(key, lambda k, _b=None: on_command(
-                views.command_for(k)))
+                views.command_for(k, self._ammo)))
             self.tiles[key] = tile
             grid.attach(tile, index % 3, index // 3, 1, 1)
         self.append(grid)
@@ -298,6 +299,7 @@ class ResourcesTab(Gtk.Box):
 
     def refresh(self, values):
         """Update tiles and scrap total from one status payload."""
+        self._ammo = values.get("ammo") or {}
         for tile in views.resource_tiles(values):
             self.tiles[tile["key"]].refresh_from(tile)
         self.scrap.refresh(values)

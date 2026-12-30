@@ -95,8 +95,10 @@ def _resource_tiles(values):
     return tiles
 
 
-def command_for(tile):
-    """Channel command for a tile (rifle fills the ammo block)."""
+def command_for(tile, ammo=None):
+    """Channel command for a tile; the ammo tile fills only the weapons the service reports."""
+    if tile == "ammo" and ammo:
+        return " ".join(w for w in AMMO_ORDER if w in ammo)
     return COMMANDS[tile]
 
 
