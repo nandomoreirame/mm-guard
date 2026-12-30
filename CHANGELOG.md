@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/nandomoreirame/mm-guard/compare/v0.4.0...v0.5.0) (2026-12-30)
+
+
+### Features
+
+* **service:** keep the boost always full and refill it at once ([0cad8c2](https://github.com/nandomoreirame/mm-guard/commit/0cad8c2bc2a75c6c018a8b8ad4841c08b5d8fb51))
+
 ## [0.4.0](https://github.com/nandomoreirame/mm-guard/compare/v0.3.0...v0.4.0) (2026-12-30)
 
 
