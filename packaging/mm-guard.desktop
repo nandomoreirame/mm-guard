@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=MM-Guard
+GenericName=Mad Max helper
+Comment=Keep Mad Max (2015) topped up on Linux with Proton
+Exec=@EXEC@
+Icon=@ICON@
+Terminal=false
+Categories=Game;
+Keywords=Mad Max;trainer;health;nitro;ammo;
+StartupWMClass=io.github.mmguard.Window
