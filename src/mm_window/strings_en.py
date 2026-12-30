@@ -86,7 +86,7 @@ STRINGS = {
     "jump_hint": "4x higher jump and rise in meters",
     "fury_hint": "Keeps the fury meter full",
     "auto_nitro_hint": "Fills the boost back up when it reaches zero",
-    "auto_car_hint": "Repairs the car to 90% when it drops below 30%",
+    "auto_car_hint": "Repairs the car slowly once it drops below 90%, up to 100%",
     "auto_ammo_hint": "Refills the ammo as you spend it",
     "auto_fuel_hint": "Keeps the tank full",
     "rise_label": "Rise (m)",

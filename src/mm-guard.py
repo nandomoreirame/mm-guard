@@ -26,8 +26,9 @@ BACKEND = None  # MemoryBackend set by main; tests replace it with a fake
 BASE = 0x140000000
 CAR_START = BASE + 0x17FF3B0
 CAR_OFFS = [0x740, 0x0, 0x20, 0xBD8, 0x298, 0x128, 0x2A0]   # applied in this order
-CAR_LOW = 30.0       # below this the car is put back at CAR_FILL
-CAR_FILL = 90.0
+CAR_REPAIR_START = 90.0   # the automatic repair starts below this and goes on up to 100
+CAR_REPAIR_RATE = 2.0     # percent per second: slow on purpose
+CAR_REPAIR = {"active": False, "last": None}
 CAR_GOD_FLOOR = 5.0   # godmode: the car never goes below this
 WAIT = 3.0
 WINDOW_SECS = 0.6          # one capture window for every pending lock
@@ -1278,17 +1279,31 @@ def active_auto():
     """Godmode also keeps the Max's health from dying (the 5% rescue of the health lock)."""
     return set(AUTO) | {"health"} if GOD["on"] else set(AUTO)
 
-def car_step(mem):
-    """Godmode: the car takes damage as usual but is never allowed below CAR_GOD_FLOOR (it
-    stays there and Chum repairs it). Otherwise the 30% floor puts it back at CAR_FILL.
+def car_step(mem, now=None):
+    """Godmode keeps the car from going below CAR_GOD_FLOOR (it stays there and Chum repairs it).
+    The automatic repair is separate and works with or without godmode: once the car is below
+    CAR_REPAIR_START it gains CAR_REPAIR_RATE percent a second until it is full.
     A destroyed car (0) is never revived."""
+    now = time.time() if now is None else now
     addr = car_addr(mem)
     cur = read_struct(mem, addr, "<f")
-    if GOD["on"]:
-        if 0.0 < cur < CAR_GOD_FLOOR:
-            mem.write(addr, struct.pack("<f", CAR_GOD_FLOOR))
-    elif "car" in AUTO and 0.0 < cur < CAR_LOW:
-        mem.write(addr, struct.pack("<f", CAR_FILL))
+    level = cur
+    if GOD["on"] and 0.0 < cur < CAR_GOD_FLOOR:
+        level = CAR_GOD_FLOOR
+        mem.write(addr, struct.pack("<f", level))
+    repair = CAR_REPAIR
+    if "car" in AUTO and 0.0 < level < CAR_FULL:
+        if not repair["active"]:
+            if level < CAR_REPAIR_START:
+                repair["active"], repair["last"] = True, now
+        else:
+            dt = min(max(now - repair["last"], 0.0), 1.0)    # a menu or a load never jumps the car
+            repair["last"] = now
+            new = min(CAR_FULL, level + CAR_REPAIR_RATE * dt)
+            mem.write(addr, struct.pack("<f", new))
+            repair["active"] = new < CAR_FULL
+    else:
+        repair["active"] = False
     return addr, cur
 
 def reset_run_state():
@@ -1296,6 +1311,7 @@ def reset_run_state():
     GOD["on"], GOD["synced"], FURY["on"], LIFT["on"] = False, False, False, False
     JUMP.update(on=False, rcx=None, addr=None, next_try=0.0, delay=5.0, cur=None, prev=None)
     HARPOON.update(on=False, obj=None, orig=None, next=0.0)
+    CAR_REPAIR.update(active=False, last=None)
     MAP["held"].clear()
     AMMO_SEEN["names"].clear()
     MAP["loaded"] = None

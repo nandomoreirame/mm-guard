@@ -235,22 +235,78 @@ def test_godmode_car_keeps_damage_but_never_goes_below_5():
         mem.put(car, struct.pack("<f", v))
     def get():
         return struct.unpack("<f", mem.read(car, 4))[0]
-    mg.GOD["on"] = False
-    mg.AUTO = {"car": True}
-    put(60.0); mg.car_step(mem)
-    assert get() == 60.0                              # above the 30% floor: untouched
-    put(20.0); mg.car_step(mem)
-    assert get() == mg.CAR_FILL                       # no godmode: the old 30% floor still works
+    mg.AUTO = {}
+    mg.CAR_REPAIR.update(active=False, last=None)
     mg.GOD["on"] = True
     put(60.0); mg.car_step(mem)
     assert get() == 60.0                              # godmode no longer pins the car at 100: damage stays
     put(20.0); mg.car_step(mem)
-    assert get() == 20.0                              # and the 30% -> 90% floor is off while in godmode
+    assert get() == 20.0                              # and nothing repairs it when the car mode is off
     put(3.0); mg.car_step(mem)
     assert get() == mg.CAR_GOD_FLOOR == 5.0           # never below 5%: stays there, Chum repairs it
     put(0.0); mg.car_step(mem)
     assert get() == 0.0                               # destroyed: left alone
     mg.GOD["on"] = False
+
+
+def test_automatic_car_repair_is_slow_starts_below_90_and_goes_up_to_100():
+    mem, car = FakeMemory(SparseMem()), 0x70000
+    real = mg.car_addr
+    mg.car_addr = lambda m: car
+    def put(v):
+        mem.put(car, struct.pack("<f", v))
+    def get():
+        return struct.unpack("<f", mem.read(car, 4))[0]
+    mg.GOD["on"] = False
+    mg.AUTO = {"car": True}
+    mg.CAR_REPAIR.update(active=False, last=None)
+    try:
+        put(95.0); mg.car_step(mem, now=0.0)
+        assert get() == 95.0                          # above 90: untouched
+        put(80.0); mg.car_step(mem, now=1.0)
+        assert get() == 80.0                          # starts here: no jump
+        mg.car_step(mem, now=2.0)
+        assert abs(get() - (80.0 + mg.CAR_REPAIR_RATE)) < 1e-3     # a little per second
+        now, last = 2.0, get()
+        while get() < 100.0 and now < 100:            # keeps going past 90 until it is full
+            now += 1.0
+            mg.car_step(mem, now=now)
+            assert get() >= last
+            last = get()
+        assert get() == 100.0 and not mg.CAR_REPAIR["active"]
+        put(95.0); mg.car_step(mem, now=now + 1.0)
+        assert get() == 95.0                          # a new repair only starts below 90
+        put(70.0); mg.car_step(mem, now=now + 2.0)
+        mg.car_step(mem, now=now + 60.0)              # a long gap (menu) never jumps more than a second
+        assert get() <= 70.0 + mg.CAR_REPAIR_RATE + 1e-3
+        put(0.0); mg.car_step(mem, now=now + 61.0)
+        assert get() == 0.0                           # destroyed: never revived
+    finally:
+        mg.car_addr = real
+        mg.CAR_REPAIR.update(active=False, last=None)
+
+
+def test_automatic_car_repair_also_works_while_godmode_is_on():
+    mem, car = FakeMemory(SparseMem()), 0x70000
+    real = mg.car_addr
+    mg.car_addr = lambda m: car
+    def put(v):
+        mem.put(car, struct.pack("<f", v))
+    def get():
+        return struct.unpack("<f", mem.read(car, 4))[0]
+    mg.GOD["on"] = True
+    mg.AUTO = {"car": True}
+    mg.CAR_REPAIR.update(active=False, last=None)
+    try:
+        put(42.0); mg.car_step(mem, now=0.0)
+        mg.car_step(mem, now=1.0)
+        assert abs(get() - (42.0 + mg.CAR_REPAIR_RATE)) < 1e-3     # repairs, godmode or not
+        put(3.0); mg.car_step(mem, now=2.0)
+        assert get() >= mg.CAR_GOD_FLOOR                            # the 5% floor still holds
+    finally:
+        mg.car_addr = real
+        mg.GOD["on"] = False
+        mg.CAR_REPAIR.update(active=False, last=None)
 
 
 def test_godmode_rescues_the_max_below_5_percent_only():

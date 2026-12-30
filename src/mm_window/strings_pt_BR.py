@@ -86,7 +86,7 @@ STRINGS = {
     "jump_hint": "Pulo 4x mais alto e subida em metros",
     "fury_hint": "Mantém a fúria sempre cheia",
     "auto_nitro_hint": "Completa o impulso quando ele chega a zero",
-    "auto_car_hint": "Repara o carro para 90% quando cai abaixo de 30%",
+    "auto_car_hint": "Repara o carro devagar quando cai abaixo de 90%, até chegar a 100%",
     "auto_ammo_hint": "Repõe a munição conforme você gasta",
     "auto_fuel_hint": "Mantém o tanque sempre cheio",
     "rise_label": "Subir (m)",
