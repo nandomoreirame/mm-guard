@@ -41,6 +41,9 @@ def test_vehicle_tiles_are_locked_in_a_new_game_until_a_car_reads():
     new_game = views.resource_tiles({"scrap": {"value": 3.0, "max": 999999.0}})
     assert [t["key"] for t in new_game if t["locked"]] == ["car", "fuel", "nitro"]
     assert not by_key(new_game, "health")["locked"]                    # unreadable, not locked
+    boost0 = views.resource_tiles({"scrap": {"value": 3.0, "max": 999999.0},
+                                   "nitro": {"value": 0.0, "max": 4.0}})
+    assert by_key(boost0, "nitro")["locked"]                           # a 0 reading does not unlock it
     driving = views.resource_tiles({"scrap": {"value": 3.0, "max": 999999.0},
                                     "car": {"value": 80.0, "max": 100.0}})
     assert not any(t["locked"] for t in driving)

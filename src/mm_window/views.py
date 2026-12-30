@@ -60,12 +60,12 @@ def resource_tiles(values):
 
     Tiles without a reading (and ammo, which never reads)
     carry reading False and no number. The car, fuel and boost tiles are locked while the
-    player has no vehicle yet.
+    player has no vehicle yet, even when the boost reads 0.
     """
     locked = vehicles_locked(values)
     tiles = _resource_tiles(values)
     for tile in tiles:
-        tile["locked"] = locked and tile["key"] in VEHICLE_TILES and not tile["reading"]
+        tile["locked"] = locked and tile["key"] in VEHICLE_TILES
     return tiles
 
 
