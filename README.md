@@ -1,0 +1,135 @@
+# mm-guard
+
+Keep nitro, car, health, water, fuel and ammo topped up in Mad Max (2015) on Linux with Proton.
+
+![The mm-guard window: cards for health, water, ammo, car, fuel and nitro, a Fill all button, a Reload button and scrap buttons.](screenshots/resources.png)
+
+> **Status: alpha.** It works on the author's machine, against one build of `MadMax.exe`. The service installer is not written yet, so the service is set up by hand (see [Install](#install)).
+
+## Why
+
+Mad Max's campaign asks you to farm nitro, water, fuel, ammo and scrap again and again. On Linux the usual answer is a generic memory editor (GameConqueror, PINCE, Cheat Engine under Wine), where you hunt every address yourself, or a Windows trainer of unknown origin that you run next to your Steam account. Both cost time, and the first one makes you repeat the search whenever the game changes.
+
+`mm-guard` ships the addresses and the safety checks already worked out for this one game, behind a small window. The cost of that choice: it only works on Mad Max, and only on a tested build of `MadMax.exe`.
+
+## Features
+
+- Fill health, water, car, fuel, nitro and ammo with one click, or all of them at once.
+- Leave automatic modes on: nitro, car repair, ammo and fuel stay full; god mode, 4x jump and fury are one switch each.
+- Add scrap in fixed steps (+500, +1K, +5K, +10K).
+- See what the game holds. Each card shows a percentage, the ammo card shows `n/max` per weapon, and a missing reading says "No reading" instead of a guess.
+- Never write blind: every write checks a marker and a value range first, and a failed check writes nothing.
+- No injection into the game process, and no network access.
+
+## Install
+
+You need Linux with a systemd user session, Mad Max running through Proton, and Python 3.14. Building the window also needs GTK 4, libadwaita and PyGObject (tested with GTK 4.24, libadwaita 1.10 and PyGObject 3.58).
+
+**1. The window.** From a clone of this repository:
+
+```sh
+tools/install.sh
+```
+
+This builds the window with PyInstaller and installs it for your user, with no root: the binary in `~/.local/lib/mm-guard-window`, a `mm-window` link in `~/.local/bin`, and an "MM-Guard" entry with an icon in your launcher. `tools/install.sh --help` lists the other options.
+
+**2. The service.** The service holds the only privilege: a root-owned copy of Python that has `CAP_SYS_PTRACE`. There is no installer for it yet, so these are the steps the author runs. They have not been tested on a clean machine.
+
+```sh
+sudo install -d -m 755 /usr/local/lib/mm-guard
+sudo install -m 755 "$(readlink -f /usr/bin/python3)" /usr/local/lib/mm-guard/python3
+sudo setcap cap_sys_ptrace=ep /usr/local/lib/mm-guard/python3
+sudo sh tools/dev-install.sh
+
+mkdir -p ~/.config/systemd/user
+cat > ~/.config/systemd/user/mm-guard.service <<'EOF'
+[Unit]
+Description=Mad Max: godmode (with 4x jump) and every automatic mode on demand, switched by the mm-guard window or mm-fill
+
+[Service]
+ExecStart=/usr/local/lib/mm-guard/python3 -I /usr/local/lib/mm-guard/mm-guard.py --auto
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target
+EOF
+systemctl --user daemon-reload
+systemctl --user enable --now mm-guard
+```
+
+Re-run `sudo sh tools/dev-install.sh` and `systemctl --user restart mm-guard` after you update the service code.
+
+## Usage
+
+Start the game, load a save, then open **MM-Guard** from your launcher (or run `mm-window`). The dot in the footer turns amber when the service sees the game.
+
+- **Resources:** click a card to fill that item, or **Fill all**. **Reload** reads the game again and never writes.
+- **Modes:** god mode, 4x jump and fury, plus the automatic switches. The service starts with every automatic mode off; the window turns each one on.
+- **Footer:** the status, and a button that opens the service page (start, stop, restart).
+- **Logs** and **About** are the icons at the top right. About shows the version and whether your `MadMax.exe` build is one that was tested.
+
+The same service answers a small command line client, `src/mm-fill`:
+
+```sh
+src/mm-fill                  # fill everything
+src/mm-fill water health     # only water and health
+src/mm-fill scrap=5000       # add 5000 scrap
+src/mm-fill auto=nitro,car   # keep nitro and car full
+src/mm-fill status           # service, game, modes and values as JSON
+```
+
+`src/mm-fill --help` lists every resource and mode. The service and the CLI speak English; the window has English and Portuguese (it follows your locale).
+
+## Screenshots
+
+| Modes | Service |
+|---|---|
+| ![The Modes page: switches for god mode, jump mode, constant fury and the automatic nitro, car repair, ammo and fuel modes.](screenshots/modes.png) | ![The Service page: service state, game process, readable values and the reinstall button.](screenshots/service.png) |
+
+| Logs | About |
+|---|---|
+| ![The Logs page: the service journal with All, Commands and Errors filters and a Copy button.](screenshots/logs.png) | ![The About page: version, license, game build and whether that build was tested.](screenshots/about.png) |
+
+## How it works
+
+Three parts, one rule: only the service touches game memory.
+
+- **Service** (`src/mm-guard.py`): waits for `MadMax.exe`, finds the objects it needs with plain memory scans where the game's data allows it and, where it does not, with a short hardware-breakpoint capture through `ptrace`. It checks a marker before every write.
+- **Window** (`src/mm_window/`, GTK 4 with libadwaita) and **CLI** (`src/mm-fill`): ask the service for a status or a fill through files in `$XDG_RUNTIME_DIR/mm-guard`. They never read memory.
+- **Backend** (`src/linux_backend.py`): the only code that uses `/proc` and `ptrace`, behind the `MemoryBackend` interface in `src/memory_backend.py`.
+
+Some values (water, fuel, scrap, ammo, health, nitro) are found by scanning for their records, so a Reload can find them without any action in the game. Others are captured when you fill them. Details and the reasoning are in [docs/PRD.md](docs/PRD.md) and [docs/spikes/](docs/spikes/).
+
+## Development
+
+Tests are plain Python, with no pytest. Each file prints `ok <name>` lines and an `*_OK` marker.
+
+```sh
+for f in tests/test_*.py; do python3 "$f"; done
+python3 src/mm-window.py --smoke         # window checks; needs a Wayland or X11 display
+MM_WINDOW_FAKE=1 python3 src/mm-window.py   # the window against a fake service
+```
+
+The tests and the fake window need no game. `tools/dev-install.sh` copies only the three service files to `/usr/local/lib/mm-guard`.
+
+## Security
+
+- **Network:** none. The code opens no socket and makes no request. The window, the CLI and the service talk through files in `$XDG_RUNTIME_DIR/mm-guard`, a directory created with mode `0700` (it falls back to `/tmp/mm-guard` only when that variable is missing).
+- **What it writes:** the memory of `MadMax.exe`, owned by your user, through `/proc/<pid>/mem` and `ptrace`. Only the service does it, and only after a marker and range check. It never edits your save.
+- **Privilege:** the service runs a root-owned copy of Python with `cap_sys_ptrace=ep` in `/usr/local/lib/mm-guard`. Anyone who can run that copy gets `CAP_SYS_PTRACE` and can attach to other processes of the same user. Keep the directory root-owned, use this on a machine you trust, and remove the capability with `sudo rm -r /usr/local/lib/mm-guard` when you stop using it.
+- **Installers:** `tools/install.sh` needs no root. `tools/dev-install.sh` needs root and copies three files into `/usr/local/lib/mm-guard`; it does not touch the interpreter or the capability.
+- **Scope:** it is meant for the single-player game. Do not use it online.
+- **Reporting:** for a security problem, use a private security advisory on the GitHub repository; for anything else, open an issue.
+
+## Repository scope
+
+This repository holds code, tests, icons drawn for this project and documents. It holds no game file, no game art and no save. It is not affiliated with Warner Bros. or Avalanche Studios; the game's name appears only to say what it works with.
+
+## Contributing
+
+Issues and pull requests are welcome. Run the tests above before you send a change, and write commits as [Conventional Commits](https://www.conventionalcommits.org/). Offsets only hold for a tested build of `MadMax.exe`, so a report about another build is most useful with the build id shown in the About tab.
+
+## License
+
+[MIT](LICENSE).
