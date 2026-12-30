@@ -87,8 +87,9 @@ LOCKS = [
          trigger=50.0, min_val=1.0, full=1000.0, scan=True, maxsane=2000.0,
          hint="try again in a few seconds"),
     # shotgun: same table and instruction; id 0xA83A99C8 (seen in the ammo spike dump).
-    # Refill target is 99 for every weapon. The belt tops out at 7/15/15 (levels 1..5), but the
-    # game does not clamp what we write: 99 was written and kept, and it counts down as it is used.
+    # Refill target is 99 for every weapon, counting the magazine: the bag gets 99 minus the magazine
+    # size (ammo_bag_target). The belt tops out at 7/15/15 (levels 1..5), but the game does not clamp
+    # what we write: 99 was written and kept, and it counts down as it is used.
     Lock("shotgun", "C3 0F B7 40 04 C3", "rax", 0x4, 99, {0: 0xA83A99C8},
          fmt="<H", skip=1, hint="open the weapons inventory"),
     # Thunderpoon: entry {id 0xDE7296A9, u16 count} in the 8-byte ammo table; rax at
@@ -318,9 +319,12 @@ def apply_locks(mem, once):
                             lk.last_log = time.time()
                             log("nitro: capacity unknown, wait for the nitro to recharge once")
                         continue
-                if lk.name in AMMO_NAMES and not ammo_owned(lk.name, cur):
-                    continue                   # a weapon the player does not have yet
-                if (lk.min_val <= cur or o == lk.mine) and cur < lk.trigger:
+                trigger = lk.trigger
+                if lk.name in AMMO_NAMES:
+                    if not ammo_owned(lk.name, cur):
+                        continue               # a weapon the player does not have yet
+                    target = trigger = ammo_bag_target(mem, lk.name)
+                if (lk.min_val <= cur or o == lk.mine) and cur < trigger:
                     mem.write(o + lk.off, struct.pack(lk.fmt, float(target) if lk.fmt == "<f" else target))
                     if not once and time.time() - lk.last_log > 5:
                         lk.last_log = time.time()
@@ -490,7 +494,7 @@ CAR_FULL = 100.0
 SUPPORTED_BUILDS = {"76814792:5628a448"}
 AMMO_NEXT = [0.0]   # status: next time it may scan for the ammo table
 BUILD_CACHE = {}   # pid -> build id, so status does not reopen the exe every second
-AMMO_MAX = {"shotgun": 99, "rifle": 99, "thunder": 99}   # refill target; the game does not clamp the bag
+AMMO_MAX = {"shotgun": 99, "rifle": 99, "thunder": 99}   # refill target for bag plus magazine; the game does not clamp the bag
 AMMO_CEILING = 999   # no bag holds more than this; anything above is stale memory
 AMMO_NAMES = ("rifle", "shotgun", "thunder")   # shown together as "ammo" in status
 LAST_RESULT = None   # text of the last fill response; status reports it and never sets it
@@ -788,6 +792,14 @@ def update_ammo_objects(pid, mem, ammo, fresh=False, box=None):
         got = weapon_state(mem, name, obj)
         if got is not None and name in ammo:
             ammo[name]["loaded"], ammo[name]["cap"] = got
+            ammo[name]["max"] = AMMO_MAX[name] - got[1]       # the card adds the magazine back
+
+def ammo_bag_target(mem, name):
+    """What to write in the bag so that bag plus magazine make the total target (99): the bag
+    target is 99 minus the magazine size when the weapon object is known, else the whole 99."""
+    obj = AMMO_OBJ["objs"].get(name)
+    got = weapon_state(mem, name, obj) if obj else None
+    return AMMO_MAX[name] - got[1] if got else AMMO_MAX[name]
 
 def find_ammo(pid, mem, box=None):
     """Give the ammo locks the objects of the live table when they have none."""
@@ -1025,6 +1037,8 @@ def serve_fill(pid, mem):
                     not_owned = True          # the table lists every weapon, owned or not
                     continue
                 top = nitro_capacity(lk) if lk.name == "nitro" else lk.full
+                if lk.name in AMMO_NAMES:
+                    top = ammo_bag_target(mem, lk.name)
                 if top is None:
                     unknown = True            # the game has not shown the charge capacity yet
                     continue

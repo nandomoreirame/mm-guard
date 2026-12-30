@@ -22,9 +22,9 @@ Resources (default: all):
   car       Magnum Opus health (100)
   fuel      car fuel (the tank size the game showed)
   nitro     car boost, called nitro here (the charges the game showed)
-  rifle     rifle ammo in the bag (99)
-  shotgun   shotgun ammo in the bag (99)
-  thunder   Thunderpoon charges in the bag (99)
+  rifle     rifle ammo, bag plus magazine (99)
+  shotgun   shotgun ammo, bag plus magazine (99)
+  thunder   Thunderpoon charges (99)
 
 Outside "all" (they take a value):
   scrap[=N] ADDS N scrap (default 5000; 999999 total limit)
