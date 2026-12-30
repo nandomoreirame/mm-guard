@@ -542,15 +542,67 @@ def status_lock_value(lk, mem, maxv):
 AMMO_IDS = {"shotgun": 0xA83A99C8, "thunder": 0xDE7296A9, "rifle": 0x33F90C70}
 AMMO_TABLE = (("shotgun", 0x0), ("thunder", 0x8), ("rifle", 0x18))   # entry offsets in the table
 
-def scan_ammo_table(pid, mem):
+def scan_ammo_ids(pid, mem):
+    """{weapon: [addresses of its id]} in one pass over the game heap (plain reads)."""
+    needles = {n: struct.pack("<I", AMMO_IDS[n]) for n in AMMO_NAMES}
+    found = find_words(pid, mem, list(needles.values()), 4)
+    return {n: found[needle] for n, needle in needles.items()}
+
+def ammo_hits(pid, mem, box):
+    """The id hits of this status call: one pass, shared by the table and the weapon objects."""
+    if box is None:
+        return scan_ammo_ids(pid, mem)
+    if "hits" not in box:
+        box["hits"] = scan_ammo_ids(pid, mem)
+    return box["hits"]
+
+def scan_ammo_table(pid, mem, box=None):
     """Find the live ammo table by its neighbours, with plain reads (never traced).
 
     The table keeps 8-byte entries {id, u16 count, u16 flag = 1}: shotgun, thunderpoon,
     one unknown, rifle. Copies of it that hold only zeros are not the live one.
     Returns {weapon: entry address} or {}.
     """
-    needle = struct.pack("<I", AMMO_IDS["shotgun"])
     best, best_sum = {}, 0
+    for addr in ammo_hits(pid, mem, box)["shotgun"]:
+        try:
+            raw = mem.read(addr, 0x20)
+        except OSError:
+            continue
+        entries = [struct.unpack_from("<IHH", raw, k) for k in range(0, 0x20, 8)]
+        ok = (entries[1][0] == AMMO_IDS["thunder"] and entries[3][0] == AMMO_IDS["rifle"]
+              and all(e[2] == 1 for e in entries))
+        total = sum(e[1] for e in entries)
+        if ok and 0 < total < 5000 and total > best_sum:
+            best_sum = total
+            best = {name: addr + off for name, off in AMMO_TABLE}
+    return best
+
+# Each weapon the player owns has an object W with the shells in the weapon (u32 at +0x370) and a
+# pointer at +0x3e0 to its data D, which holds the weapon id (u32 at +0x30c) and the magazine
+# size (float at +0x2c8). The HUD only copies these numbers, for the weapon in hand. Found by
+# plain reads from the id, so no weapon has to be equipped. The Thunderpoon has no such object.
+WEAPON_LOADED, WEAPON_DATA, DATA_ID, DATA_CAP = 0x370, 0x3E0, 0x30C, 0x2C8
+WEAPON_NEAR = 8 << 20                             # how far from D the object W is searched
+AMMO_OBJ = {"pid": None, "objs": {}, "next_scan": 0.0}     # objs: weapon -> (W, D)
+
+def weapon_state(mem, name, obj):
+    """(loaded, cap) while obj is still the object of that weapon, else None."""
+    w, d = obj
+    try:
+        loaded, = struct.unpack("<I", mem.read(w + WEAPON_LOADED, 4))
+        pointer, = struct.unpack("<Q", mem.read(w + WEAPON_DATA, 8))
+        ident, = struct.unpack("<I", mem.read(d + DATA_ID, 4))
+        cap, = struct.unpack("<f", mem.read(d + DATA_CAP, 4))
+    except (OSError, struct.error):
+        return None
+    if pointer != d or ident != AMMO_IDS[name] or not 1 <= cap <= 20 or cap != int(cap):
+        return None
+    return (loaded, int(cap)) if loaded <= cap else None
+
+def find_words(pid, mem, needles, align):
+    """{needle: [addresses]} of every aligned occurrence in the game heap (plain reads)."""
+    found = {n: [] for n in needles}
     for lo, hi, perms in BACKEND.regions(pid):
         if "rw" not in perms:
             continue
@@ -560,22 +612,80 @@ def scan_ammo_table(pid, mem):
                 data = mem.read(start, min(1 << 24, hi - start))
             except OSError:
                 break
+            for needle in needles:
+                i = data.find(needle)
+                while i != -1:
+                    if (start + i) % align == 0:
+                        found[needle].append(start + i)
+                    i = data.find(needle, i + 1)
+    return found
+
+def find_near(pid, mem, needle, center, span):
+    """Aligned addresses of an 8-byte needle within span bytes of center (plain reads)."""
+    found = []
+    lo_w, hi_w = max(center - span, SCAN_LO), min(center + span, SCAN_HI)
+    for lo, hi, perms in BACKEND.regions(pid):
+        if "rw" not in perms:
+            continue
+        lo, hi = max(lo, lo_w), min(hi, hi_w)
+        for start in range(lo, hi, 1 << 24):
+            try:
+                data = mem.read(start, min(1 << 24, hi - start))
+            except OSError:
+                break
             i = data.find(needle)
             while i != -1:
-                if i % 4 == 0 and i + 0x20 <= len(data):
-                    entries = [struct.unpack_from("<IHH", data, i + k) for k in range(0, 0x20, 8)]
-                    ok = (entries[1][0] == AMMO_IDS["thunder"] and entries[3][0] == AMMO_IDS["rifle"]
-                          and all(e[2] == 1 for e in entries))
-                    total = sum(e[1] for e in entries)
-                    if ok and 0 < total < 5000 and total > best_sum:
-                        best_sum = total
-                        best = {name: start + i + off for name, off in AMMO_TABLE}
+                if (start + i) % 8 == 0:
+                    found.append(start + i)
                 i = data.find(needle, i + 1)
-    return best
+    return found
 
-def find_ammo(pid, mem):
+def scan_weapon_objects(pid, mem, box=None):
+    """{weapon: (W, D)} for the weapons whose object is found once and without doubt.
+
+    W sits close to D in the heap (a few KB to a few MB apart), so the pointer to D is only
+    searched near D instead of over the whole heap.
+    """
+    hits = ammo_hits(pid, mem, box)
+    datas = {}                                        # D -> weapon
+    for name, addrs in hits.items():
+        for addr in addrs:
+            d = addr - DATA_ID
+            try:
+                cap, = struct.unpack("<f", mem.read(d + DATA_CAP, 4))
+            except (OSError, struct.error):
+                continue
+            if d > 0 and 1 <= cap <= 20 and cap == int(cap):
+                datas[d] = name
+    cands = {}
+    for d, name in datas.items():
+        for x in find_near(pid, mem, struct.pack("<Q", d), d, WEAPON_NEAR):
+            w = x - WEAPON_DATA
+            if w > 0 and weapon_state(mem, name, (w, d)) is not None:
+                cands.setdefault(name, []).append((w, d))
+    return {name: objs[0] for name, objs in cands.items() if len(objs) == 1}
+
+def update_ammo_objects(pid, mem, ammo, fresh=False, box=None):
+    """Add loaded and cap to the weapons whose object is known; look for it when it is not."""
+    state = AMMO_OBJ
+    if state["pid"] != pid:
+        state.update(pid=pid, objs={}, next_scan=0.0)
+    if not ammo:
+        return
+    for name in [n for n, o in state["objs"].items() if weapon_state(mem, n, o) is None]:
+        del state["objs"][name]                       # freed or reused: look again
+    missing = [n for n in ammo if n not in state["objs"] and n in AMMO_IDS]
+    if missing and (fresh or time.time() >= state["next_scan"]):
+        state["next_scan"] = time.time() + 120        # plain reads only; the Thunderpoon never shows up, so retry slowly
+        state["objs"].update(scan_weapon_objects(pid, mem, box))
+    for name, obj in state["objs"].items():
+        got = weapon_state(mem, name, obj)
+        if got is not None and name in ammo:
+            ammo[name]["loaded"], ammo[name]["cap"] = got
+
+def find_ammo(pid, mem, box=None):
     """Give the ammo locks the objects of the live table when they have none."""
-    found = scan_ammo_table(pid, mem)
+    found = scan_ammo_table(pid, mem, box)
     for lk in (x for x in LOCKS if x.name in AMMO_NAMES):
         if lk.name in found and found[lk.name] not in lk.objs:
             lk.objs = [found[lk.name]]
@@ -593,6 +703,7 @@ def status_payload(pid, mem, fresh=False):
     """JSON-serializable status: service, game, modes and live values, read-only."""
     running = mem is not None
     values = {}
+    box = {}                                  # the id pass of this call, shared by the ammo scans
     if running:
         if fresh:
             # the window refresh button: look for every scannable object right now
@@ -601,10 +712,10 @@ def status_payload(pid, mem, fresh=False):
                 if lk.scan:
                     rescan(pid, mem, lk)
             SCRAP.next_try = 0.0
-            find_ammo(pid, mem)
+            find_ammo(pid, mem, box)
         elif not any(x.objs for x in LOCKS if x.name in AMMO_NAMES) and time.time() >= AMMO_NEXT[0]:
             AMMO_NEXT[0] = time.time() + 30          # plain reads only; retry at most every 30 s
-            find_ammo(pid, mem)
+            find_ammo(pid, mem, box)
         fuel = next(x for x in LOCKS if x.name == "fuel")
         if not fuel.objs and time.time() >= fuel.next_look:
             # plain reads only (no tracing); retry at most every 30 s
@@ -630,6 +741,7 @@ def status_payload(pid, mem, fresh=False):
             v = status_lock_value(lk, mem, float(AMMO_CEILING))
             if v is not None:
                 ammo[lk.name] = {"value": int(v["value"]), "max": int(lk.fill)}
+        update_ammo_objects(pid, mem, ammo, fresh, box)
         if ammo:
             values["ammo"] = ammo
         try:

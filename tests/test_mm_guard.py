@@ -1025,6 +1025,77 @@ def test_ammo_table_is_found_by_its_neighbours_and_read_without_tracing():
             lk.objs, lk.next_look = [], 0.0
 
 
+def _weapon_world():
+    """Fake heap with the ammo table, the shotgun and rifle objects, and decoys."""
+    mem = FakeMemory(SparseMem())
+    base = 0x80000000
+    mem.put(base, bytes(0x4000))
+    ids = {"shotgun": 0xA83A99C8, "thunder": 0xDE7296A9, "other": 0x97F610E7,
+           "rifle": 0x33F90C70}
+    for k, (name, count) in enumerate([("shotgun", 5), ("thunder", 15), ("other", 0), ("rifle", 11)]):
+        mem.put(base + 0x100 + 8 * k, struct.pack("<IHH", ids[name], count, 1))
+
+    def data(at, weapon, cap):
+        mem.put(at + 0x30C, struct.pack("<I", ids[weapon]))
+        mem.put(at + 0x2C8, struct.pack("<f", cap))
+
+    def weapon(at, to_data, loaded):
+        mem.put(at + 0x370, struct.pack("<I", loaded))
+        mem.put(at + 0x3E0, struct.pack("<Q", to_data))
+    return mem, base, data, weapon
+
+
+def test_weapon_objects_add_the_loaded_count_without_equipping_anything():
+    mem, base, data, weapon = _weapon_world()
+    data(base + 0x1000, "shotgun", 3.0)
+    weapon(base + 0x2000, base + 0x1000, 2)             # the shotgun object: 2 in the weapon
+    data(base + 0x1800, "rifle", 4.0)
+    weapon(base + 0x2800, base + 0x1800, 4)
+    data(base + 0x3000, "rifle", 3.0)                   # a decoy data block nobody points at
+    mg.BACKEND = FakeBackend(FakeMemory(SparseMem()))
+    mg.BACKEND.regions_list = [(base, base + 0x4000, "rw-p")]
+    locks = {n: next(l for l in mg.LOCKS if l.name == n) for n in mg.AMMO_NAMES}
+
+    def reset():
+        for lk in locks.values():
+            lk.objs, lk.next_look = [], 0.0
+        mg.AMMO_OBJ.update(pid=None, objs={}, next_scan=0.0)
+    reset()
+    try:
+        got = mg.status_payload(1, mem, fresh=True)["values"]["ammo"]
+        assert got["shotgun"]["value"] == 5 and got["shotgun"]["loaded"] == 2
+        assert got["shotgun"]["cap"] == 3
+        assert got["rifle"]["loaded"] == 4 and got["rifle"]["cap"] == 4
+        assert "loaded" not in got["thunder"]           # no object for the Thunderpoon
+        mem.put(base + 0x2000 + 0x370, struct.pack("<I", 1))   # a shot: read live, no rescan
+        assert mg.status_payload(1, mem)["values"]["ammo"]["shotgun"]["loaded"] == 1
+    finally:
+        reset()
+
+
+def test_weapon_object_is_dropped_when_it_is_reused_and_state_resets_with_the_game():
+    mem, base, data, weapon = _weapon_world()
+    data(base + 0x1000, "shotgun", 3.0)
+    weapon(base + 0x2000, base + 0x1000, 3)
+    mg.BACKEND = FakeBackend(FakeMemory(SparseMem()))
+    mg.BACKEND.regions_list = [(base, base + 0x4000, "rw-p")]
+    locks = {n: next(l for l in mg.LOCKS if l.name == n) for n in mg.AMMO_NAMES}
+    for lk in locks.values():
+        lk.objs, lk.next_look = [], 0.0
+    mg.AMMO_OBJ.update(pid=None, objs={}, next_scan=0.0)
+    try:
+        assert mg.status_payload(1, mem, fresh=True)["values"]["ammo"]["shotgun"]["loaded"] == 3
+        mem.put(base + 0x2000 + 0x3E0, struct.pack("<Q", 0))    # the object was reused
+        got = mg.status_payload(1, mem)["values"]["ammo"]["shotgun"]
+        assert "loaded" not in got                      # stale data is never shown
+        mg.status_payload(2, mem)                       # another game process
+        assert mg.AMMO_OBJ["pid"] == 2 and mg.AMMO_OBJ["objs"] == {}
+    finally:
+        mg.AMMO_OBJ.update(pid=None, objs={}, next_scan=0.0)
+        for lk in locks.values():
+            lk.objs, lk.next_look = [], 0.0
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
