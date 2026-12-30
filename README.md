@@ -79,7 +79,7 @@ Run the first four commands from the extracted tarball or from a clone: both hav
 Start the game, load a save, then open **MM-Guard** from your launcher (or run `mm-window`). The dot in the footer turns amber when the service sees the game.
 
 - **Resources:** click a card to fill that item, or **Fill all**. **Reload** reads the game again and never writes.
-- **Modes:** god mode, 4x jump, fury and the fast harpoon reload, plus the automatic switches. The service starts with every automatic mode off; the window turns each one on.
+- **Modes:** god mode (Max and the car indestructible, which turns off automatic health and car repair), 4x jump, fury and the fast harpoon reload, plus the automatic switches: health, ammo, car repair, fuel and fast boost refill. The service starts with every automatic mode off; the window turns each one on.
 - **Map:** one switch per marker type to hide on the map and the minimap (eleven kinds for now). It only hides markers you have already found; turning a switch off shows them again.
 - **Footer:** the status, and a button that opens the service page (start, stop, restart).
 - **Logs** and **About** are the icons at the top right. About shows the version, whether your `MadMax.exe` build is one that was tested, and the language of the window. The top of the window shows the slot and the time of the save the game is running (the save written last).
@@ -98,13 +98,17 @@ src/mm-fill status           # service, game, modes and values as JSON
 
 ## Screenshots
 
-| Modes | Service |
+| Modes | Map |
 |---|---|
-| ![The Modes page: switches for god mode, always in fury, the automatic ammo, car repair, fuel and boost modes, and high jump mode.](screenshots/modes.png) | ![The Service page: service state, game process, readable values and the reinstall button.](screenshots/service.png) |
+| ![The Modes page: switches for god mode, always in fury, automatic health, ammo, car repair and fuel, fast boost refill, fast harpoon reload and high jump mode.](screenshots/modes.png) | ![The Map page: one switch per kind of marker to hide on the map and the minimap.](screenshots/map.png) |
 
-| Logs | About |
+| Service | Logs |
 |---|---|
-| ![The Logs page: the service journal with All, Commands and Errors filters and a Copy button.](screenshots/logs.png) | ![The About page: version, license, game build and whether that build was tested.](screenshots/about.png) |
+| ![The Service page: service state, game process, readable values and the reinstall button.](screenshots/service.png) | ![The Logs page: the service journal with All, Commands and Errors filters and a Copy button.](screenshots/logs.png) |
+
+| About |
+|---|
+| ![The About page: version, license, game build and whether that build was tested.](screenshots/about.png) |
 
 ## How it works
 

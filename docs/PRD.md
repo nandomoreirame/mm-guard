@@ -109,10 +109,10 @@ Out of the MVP. Depends on the `WindowsBackend` (F14).
 - **Feature:** F4
 - **Acceptance criteria:**
   - [ ] Health and car show a percentage; nitro shows "N of 4"
-  - [ ] Ammo shows current/maximum per weapon (shotgun and rifle), or "No reading" if H2 fails
+  - [ ] Ammo shows the count per weapon (shotgun, rifle and Thunderpoon), or "No reading" if H2 fails
   - [ ] Water and fuel show "No reading" in the MVP
 
-**US-004**: As a player, I want to turn modes on and off (god, jump, fury, automatic nitro and car) without restarting the service.
+**US-004**: As a player, I want to turn modes on and off (god, jump, fury, fast harpoon reload, and automatic health, ammo, car, fuel and boost) without restarting the service.
 
 - **Priority:** P0
 - **Feature:** F3, F5
@@ -208,7 +208,7 @@ An interface with `find_pid`, `read`, `write`, `scan` and `capture_breakpoints`.
 
 **Description**
 
-The service accepts `auto=nitro,car` and `auto=off` at runtime, `jump=on|off` as its own mode (separate from god mode) and answers `status` in JSON.
+The service accepts `auto=nitro,car,heal` and `auto=off` at runtime, `jump=on|off` as its own mode (separate from god mode), `harpoon=on|off` and `hide=` for map markers, and answers `status` in JSON.
 
 **Functional requirements**
 
@@ -237,7 +237,7 @@ The service accepts `auto=nitro,car` and `auto=off` at runtime, `jump=on|off` as
 
 **Description**
 
-"Fill all" and a reload button per item (Health, Nitro, Car, Water, Fuel, Ammo). Health, nitro and car show the live value; ammo shows current/maximum for shotgun and rifle; water and fuel show "No reading". Scrap shows the total and a field to add to it.
+"Fill all" and a reload button per item (Health, Nitro, Car, Water, Fuel, Ammo). Health, nitro and car show the live value; ammo shows the count per weapon (shotgun, rifle and Thunderpoon); water and fuel show "No reading". Scrap shows the total and a field to add to it.
 
 **Functional requirements**
 
@@ -266,15 +266,18 @@ The service accepts `auto=nitro,car` and `auto=off` at runtime, `jump=on|off` as
 
 **Description**
 
-Switches for God mode (Max invulnerable, car floor at 5%), Jump mode (4x jump, with the "Rise (m)" field), Constant fury, Automatic nitro and Automatic car.
+Switches for God mode (Max and the car indestructible, the car health kept at 100%), Jump mode (4x jump, with the "Rise (m)" field), Constant fury, Automatic health, ammo, car repair and fuel, Fast boost refill and Fast harpoon reload.
 
 **Functional requirements**
 
 | # | Requirement |
 |---|-------------|
-| F5.1 | WHEN god mode turns on THEN the system SHALL fill everything first and turn on invulnerability, with a rescue below 5% health |
+| F5.1 | WHEN god mode turns on THEN the system SHALL turn on invulnerability, keep the car health at 100% and fill nothing else, and the system SHALL turn off and disable automatic health and automatic car repair |
 | F5.2 | WHEN jump mode turns on THEN the system SHALL show the "Rise (m)" field and button |
 | F5.3 | WHEN constant fury turns on THEN the system SHALL recapture the address every 2 seconds |
+| F5.4 | WHEN automatic health or automatic car repair is on THEN the system SHALL raise the value by 2% per second, starting below 90% for the car |
+| F5.5 | WHEN fast boost refill is on THEN the system SHALL refill the boost to the capacity the game showed as soon as any charge is spent |
+| F5.6 | WHEN fast harpoon reload is on THEN the system SHALL write 0 into the reload time of the harpoon data and, when it turns off, the system SHALL restore the original time |
 
 **Acceptance criteria**
 
@@ -452,6 +455,15 @@ Test on Fedora or Ubuntu and check the `MadMax.exe` version by hash or signature
 - **Depends on:** F6
 
 Show map progress (camps, scarecrows, relics). Requires tables extracted from the game's `.arc` files.
+
+---
+
+### F16: Map tab
+
+- **Priority:** P1
+- **Depends on:** F3
+
+One switch per kind of map marker (eleven kinds: scarecrows, death runs, dig sites, legend, sniper, treasure, intel and dig encounters, minefields, dismantled camps and plain encounters), plus one to hide everything. The service clears the visible flag only on markers the player has already found; turning a switch off shows them again. The offsets are valid for one game build.
 
 ---
 

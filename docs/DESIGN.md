@@ -129,11 +129,11 @@ Running text stays between 45 and 75 characters per line; the window only has sh
 
 ## Layout
 
-A 480 by 480 px window, resizable down to 400 px. A fixed structure in four bands: header (title and status), tabs, body and a 44 px footer. Side margin of 24 px. Spacing rhythm of 4, 8, 12, 16 and 24 px.
+A 580 px wide window with a fixed width, whose height follows the tallest page. A fixed structure in four bands: header (title and status), tabs, body and a 44 px footer. Side margin of 24 px. Spacing rhythm of 4, 8, 12, 16 and 24 px.
 
-No horizontal scroll. The body is a single column; the Resources tab uses a grid of three equal columns of 138 px, and the Save tab uses four columns in a row for the slot table.
+No horizontal scroll. The body is a single column; the Resources tab uses a grid of three equal columns of 138 px, and the Map and Modes tabs are a list of rows, each with a label, a hint and a switch.
 
-Navigation is by tabs at the top (Resources, Modes, Save, Service, Logs). The active tab carries a 2 px amber underline. The main task sits on the first tab.
+Navigation is by tabs at the top (Resources, Modes, Map); Logs and About are icons at the top right, and Service opens from the footer button. The active tab carries a 2 px amber underline. The main task sits on the first tab.
 
 ## Elevation & Depth
 
