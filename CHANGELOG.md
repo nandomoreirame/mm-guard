@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.4.0](https://github.com/nandomoreirame/mm-guard/compare/v0.3.0...v0.4.0) (2026-12-30)
+
+
+### Features
+
+* **service:** add a mode that removes the harpoon reload wait ([3d9b53f](https://github.com/nandomoreirame/mm-guard/commit/3d9b53fc87412bcc8f0ebc3ffa97785388b3b3b8))
+* **service:** add an automatic health mode ([b420002](https://github.com/nandomoreirame/mm-guard/commit/b4200021a72a4d47b77908c562094648ec5d4724))
+* **service:** make god mode keep the car at 100 and fill nothing ([8d1c7ec](https://github.com/nandomoreirame/mm-guard/commit/8d1c7ec3a82019a7d5ae9dbcb75a97716c6d1304))
+* **service:** refill every weapon to 99 ammo instead of the belt top ([acdcd9f](https://github.com/nandomoreirame/mm-guard/commit/acdcd9f1999c0c66f330bd3300fba882c5a734ce))
+* **service:** refill the boost only when no whole charge is left ([9715c68](https://github.com/nandomoreirame/mm-guard/commit/9715c6830ef53101969ca9117abeb75c04f191d7))
+* **service:** repair the car slowly instead of jumping to 90% ([a4e12e1](https://github.com/nandomoreirame/mm-guard/commit/a4e12e13fc623d78a8896f95fe2c718c9ef2d8bd))
+* **window:** drop the lookout posts from the map tab ([cab3f7b](https://github.com/nandomoreirame/mm-guard/commit/cab3f7b195087565fcc885c755dc300c7e6ee8a2))
+* **window:** rename the harpoon switch to fast harpoon reload ([1b95c96](https://github.com/nandomoreirame/mm-guard/commit/1b95c9650e035350df63ec813afb80cff4491303))
+* **window:** show only the ammo count on the card ([7a60775](https://github.com/nandomoreirame/mm-guard/commit/7a60775f62f5307f5bab2ccce939e1eb8bc72ca7))
+
+
+### Bug Fixes
+
+* **service:** count the magazine in the 99 ammo target ([b1cf976](https://github.com/nandomoreirame/mm-guard/commit/b1cf9769d1db0fe56d6c5c0a147ba11a8238b5c8))
+* **service:** make the ammo total 99 whatever is loaded ([f3a9813](https://github.com/nandomoreirame/mm-guard/commit/f3a9813e267d56c048d2463d8dcdc41d963be237))
+* **service:** search the harpoon object in small steps ([cb8d49d](https://github.com/nandomoreirame/mm-guard/commit/cb8d49d54e813e2deaac320c303a4bd992e15179))
+
 ## [0.3.0](https://github.com/nandomoreirame/mm-guard/compare/v0.2.0...v0.3.0) (2026-12-30)
 
 
