@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.3.0](https://github.com/nandomoreirame/mm-guard/compare/v0.2.0...v0.3.0) (2026-12-30)
+
+
+### Features
+
+* **window:** lock the car, fuel and boost cards until the player has a vehicle ([584184a](https://github.com/nandomoreirame/mm-guard/commit/584184ae94bd9b0ff7b638c6b75f329a2b518f02))
+* **window:** show the slot and save time of the running save at the top ([90b8346](https://github.com/nandomoreirame/mm-guard/commit/90b83464386362d9185bc2ef99c378c7807f38a5))
+
+
+### Bug Fixes
+
+* **service:** do not show or fill a weapon the player does not own ([ae1addc](https://github.com/nandomoreirame/mm-guard/commit/ae1addc831ecbceeac661eb0ad8b9c15c011029d))
+* **service:** skip a weapon the player does not own without a message in a combined fill ([781f2c4](https://github.com/nandomoreirame/mm-guard/commit/781f2c442bab4549240ec81e1b2d1fa69d0ab65c))
+* **window:** fill only the weapons the ammo card lists ([9e645d2](https://github.com/nandomoreirame/mm-guard/commit/9e645d2cd5aeda9b5474563ce7908051f5f009bd))
+* **window:** keep the boost card locked while there is no car, even when it reads 0 ([e10cb35](https://github.com/nandomoreirame/mm-guard/commit/e10cb358567af3f69e1b83adf2bc3ef33ea6e28f))
+* **window:** list only the weapons the service reports in the ammo card ([ef8dfb8](https://github.com/nandomoreirame/mm-guard/commit/ef8dfb8c83860be879dc42fc171ff8596e8e050a))
+
 ## [0.2.0](https://github.com/nandomoreirame/mm-guard/compare/v0.1.1...v0.2.0) (2026-12-30)
 
 
