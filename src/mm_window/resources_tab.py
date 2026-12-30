@@ -61,6 +61,7 @@ class Tile(Gtk.Button):
         self.ammo_rows.set_valign(Gtk.Align.END)
         self.ammo_rows.set_visible(False)
         self._ammo_labels = []
+        self._ammo_boxes = []
         for _ in views.AMMO_ORDER:
             row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
             name_label = Gtk.Label(label="", xalign=0)
@@ -73,6 +74,7 @@ class Tile(Gtk.Button):
             row.append(count_label)
             self.ammo_rows.append(row)
             self._ammo_labels.append((name_label, count_label))
+            self._ammo_boxes.append(row)
         inner.append(self.ammo_rows)
         self.bar = Gtk.ProgressBar()
         self.bar.set_show_text(False)
@@ -149,6 +151,8 @@ class Tile(Gtk.Button):
             return
         self.value_label.get_parent().set_visible(False)
         self.ammo_rows.set_visible(True)
+        for index, box in enumerate(self._ammo_boxes):
+            box.set_visible(index < len(tile["rows"]))
         for (name_label, count_label), (name, count) in zip(
                 self._ammo_labels, tile["rows"]):
             name_label.set_label(name.upper())
