@@ -1,0 +1,1032 @@
+"""Checks for the nitro safety rules of mm-guard.py. Run: python3 test_mm_guard.py"""
+import importlib.util
+import json
+import os
+import struct
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+spec = importlib.util.spec_from_file_location("mg", os.path.join(HERE, "..", "src", "mm-guard.py"))
+mg = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mg)
+
+MARKER = 0x8D5613DD
+
+
+class FakeMem:
+    """Just enough of a file object over a bytearray."""
+    def __init__(self, size=0x1000):
+        self.buf, self.pos = bytearray(size), 0
+    def seek(self, pos):
+        self.pos = pos
+    def read(self, n):
+        data = bytes(self.buf[self.pos:self.pos + n])
+        if len(data) < n:
+            raise OSError("out of range")
+        return data
+    def write(self, data):
+        self.buf[self.pos:self.pos + len(data)] = data
+    def put(self, obj, charge, marker=MARKER):
+        struct.pack_into("<f", self.buf, obj, charge)
+        struct.pack_into("<I", self.buf, obj + 0x38, marker)
+    def get(self, obj):
+        return struct.unpack_from("<f", self.buf, obj)[0]
+    def raw(self, obj):
+        return struct.unpack_from("<I", self.buf, obj)[0]
+
+
+def nitro():
+    lk = next(x for x in mg.LOCKS if x.name == "nitro")
+    lk.objs, lk.mine, lk.peak = [], None, 4.0     # capacity known: four charges
+    mg.AUTO = {"nitro": True}
+    return lk
+
+
+def test_sane():
+    lk = nitro()
+    assert mg.sane(lk, 0.0) and mg.sane(lk, 1.0) and mg.sane(lk, 4.0)
+    assert not mg.sane(lk, 4.2e-45)      # integer 3 read as a float
+    assert not mg.sane(lk, 3.3e-41)
+    assert not mg.sane(lk, 7.2e31)
+    assert not mg.sane(lk, 0.005)
+
+
+def test_only_real_objects_are_written():
+    lk, mem = nitro(), FakeMemory(FakeMem())
+    mem.put(0x100, 1.0)                  # player at the refill point
+    mem.put(0x200, 0.0)                  # stale memory with the marker...
+    struct.pack_into("<I", mem.buf, 0x200, 3)   # ...holding the integer 3
+    mem.put(0x300, 0.0)                  # idle vehicle of someone else
+    mem.put(0x400, 1.0, marker=0)        # marker gone: object was freed
+    lk.objs = [0x100, 0x200, 0x300, 0x400]
+    mg.apply_locks(mem, True)
+    assert mem.get(0x100) == 4.0
+    assert mem.raw(0x200) == 3
+    assert mem.get(0x300) == 0.0
+    assert mem.get(0x400) == 1.0
+    assert 0x200 not in lk.objs and 0x400 not in lk.objs
+
+
+def test_trigger_leaves_charges_above_one_alone():
+    lk, mem = nitro(), FakeMemory(FakeMem())
+    mem.put(0x100, 3.0)
+    lk.objs = [0x100]
+    mg.apply_locks(mem, True)
+    assert mem.get(0x100) == 3.0
+
+
+def test_mine_is_refilled_at_zero_but_never_garbage():
+    lk, mem = nitro(), FakeMemory(FakeMem())
+    mem.put(0x100, 3.0)
+    lk.objs = [0x100]
+    mg.apply_locks(mem, True)   # learns the player's object
+    assert lk.mine == 0x100
+    mem.put(0x100, 0.0)
+    mg.apply_locks(mem, True)
+    assert mem.get(0x100) == 4.0
+
+
+def test_garbage_is_never_chosen_as_mine():
+    lk, mem = nitro(), FakeMemory(FakeMem())
+    mem.put(0x100, 4.2e-45)
+    mem.put(0x200, 7.2e31)
+    lk.objs = [0x100, 0x200]
+    mg.update_mine(mem, lk)
+    assert lk.mine is None
+
+
+class SparseMem:
+    """Memory with holes: only the written ranges exist."""
+    def __init__(self):
+        self.cells, self.pos = {}, 0
+    def put(self, addr, data):
+        for i, b in enumerate(data):
+            self.cells[addr + i] = b
+    def seek(self, pos):
+        self.pos = pos
+    def read(self, n):
+        try:
+            return bytes(self.cells[self.pos + i] for i in range(n))
+        except KeyError:
+            raise OSError("unmapped")
+    def write(self, data):
+        self.put(self.pos, data)
+
+
+class FakeMemory:
+    """Memory over a FakeMem or SparseMem file object."""
+    def __init__(self, f):
+        self._f = f
+    def read(self, addr, n):
+        self._f.seek(addr)
+        data = self._f.read(n)
+        if len(data) != n:
+            raise OSError("short read")
+        return data
+    def write(self, addr, data):
+        self._f.seek(addr)
+        self._f.write(data)
+    def __getattr__(self, name):
+        return getattr(self._f, name)
+
+
+class FakeBackend:
+    """MemoryBackend over simple lists the test sets."""
+    def __init__(self, f, pid=1):
+        self._f, self._pid = f, pid
+        self.regions_list = []
+        self.scan_map = {}
+        self.capture = ([], [set()])
+    def find_pid(self):
+        return self._pid
+    def attach(self, pid):
+        return FakeMemory(self._f)
+    def regions(self, pid):
+        return self.regions_list
+    def scan(self, pid, pattern):
+        return self.scan_map.get(pattern, [])
+    def capture_breakpoints(self, pid, specs, secs=0, only_tids=None):
+        return self.capture
+    build = "1:00000001"
+    def game_build(self, pid):
+        return self.build
+
+
+mg.BACKEND = FakeBackend(FakeMemory(SparseMem()))
+
+
+def run_fill(tmp, mem, text):
+    mg.REQ, mg.RES = os.path.join(tmp, "fill"), os.path.join(tmp, "result")
+    open(mg.REQ, "w").write(text)
+    mg.serve_fill(1, mem)
+    return open(mg.RES).read()
+
+
+def test_scrap_adds_and_is_capped():
+    import tempfile
+    mem, rec = FakeMemory(SparseMem()), 0x30000
+    mem.put(rec, struct.pack("<II", 0x61B297C4, 0) + struct.pack("<I", 0x44) + struct.pack("<f", 51.0))
+    mg.SCRAP.objs = [rec]
+    def scrap():
+        return struct.unpack("<f", mem.read(rec + 0xC, 4))[0]
+    with tempfile.TemporaryDirectory() as tmp:
+        assert "51 -> 5051" in run_fill(tmp, mem, "scrap")
+        assert scrap() == 5051.0
+        assert "5051 -> 25051" in run_fill(tmp, mem, "scrap=20000")
+        assert "give an amount" in run_fill(tmp, mem, "scrap=0")
+        assert "give an amount" in run_fill(tmp, mem, "scrap=-5")
+        assert "give an amount" in run_fill(tmp, mem, "scrap=abc")
+        assert scrap() == 25051.0
+        assert "(limit)" in run_fill(tmp, mem, "scrap=999999")
+        assert scrap() == mg.SCRAP_MAX
+        mem.put(rec, struct.pack("<I", 0))             # record gone: fingerprint fails
+        mg.SCRAP.objs = [rec]
+        assert "not found" in run_fill(tmp, mem, "scrap")
+
+
+def test_scrap_is_not_part_of_all():
+    import tempfile
+    mem = FakeMemory(SparseMem())
+    with tempfile.TemporaryDirectory() as tmp:
+        mg.SCRAP.objs = []
+        out = run_fill(tmp, mem, "all")
+        assert "scrap" not in out
+
+
+def test_godmode_toggles_the_global_byte():
+    import tempfile
+    mem, instr, flag = FakeMemory(SparseMem()), 0x50000, 0x60000
+    mem.put(instr - 7, b"\x0f\xb6\x05" + struct.pack("<i", flag - instr))
+    mem.put(flag, b"\x00")
+    mg.god_instr = None
+    mg.BACKEND = FakeBackend(FakeMemory(SparseMem()))
+    mg.BACKEND.scan_map = {mg.GOD_AOB: [instr]}
+    def state():
+        return mem.read(flag, 1)[0]
+    with tempfile.TemporaryDirectory() as tmp:
+        assert "off (use god" in run_fill(tmp, mem, "god")
+        assert "on" in run_fill(tmp, mem, "god=on") and state() == 1
+        assert "(already)" in run_fill(tmp, mem, "god=on")
+        assert "off" in run_fill(tmp, mem, "god=off") and state() == 0
+        mem.put(flag, b"\x07")                          # not a flag: refuse to touch it
+        assert "not found" in run_fill(tmp, mem, "god=on") and state() == 7
+        mem.put(flag, b"\x00")
+        mem.put(instr - 7, b"\x90" * 7)                 # wrong code before: refuse
+        assert "not found" in run_fill(tmp, mem, "god=on") and state() == 0
+
+
+def test_godmode_car_keeps_damage_but_never_goes_below_5():
+    mem, car = FakeMemory(SparseMem()), 0x70000
+    mg.car_addr = lambda m: car
+    def put(v):
+        mem.put(car, struct.pack("<f", v))
+    def get():
+        return struct.unpack("<f", mem.read(car, 4))[0]
+    mg.GOD["on"] = False
+    mg.AUTO = {"car": True}
+    put(60.0); mg.car_step(mem)
+    assert get() == 60.0                              # above the 30% floor: untouched
+    put(20.0); mg.car_step(mem)
+    assert get() == mg.CAR_FILL                       # no godmode: the old 30% floor still works
+    mg.GOD["on"] = True
+    put(60.0); mg.car_step(mem)
+    assert get() == 60.0                              # godmode no longer pins the car at 100: damage stays
+    put(20.0); mg.car_step(mem)
+    assert get() == 20.0                              # and the 30% -> 90% floor is off while in godmode
+    put(3.0); mg.car_step(mem)
+    assert get() == mg.CAR_GOD_FLOOR == 5.0           # never below 5%: stays there, Chum repairs it
+    put(0.0); mg.car_step(mem)
+    assert get() == 0.0                               # destroyed: left alone
+    mg.GOD["on"] = False
+
+
+def test_godmode_rescues_the_max_below_5_percent_only():
+    mem = FakeMemory(SparseMem())
+    lk = next(l for l in mg.LOCKS if l.name == "health")
+    mg.AUTO = {"nitro": True}
+    assert lk.trigger == 50.0 and lk.scan and mg.active_auto() == {"nitro"}
+    mg.GOD["on"] = True
+    assert "health" in mg.active_auto()      # godmode adds the rescue by itself
+    mg.GOD["on"] = False
+    obj = 0x20000
+    def setup(v, vtable=0x41289298):
+        mg.AUTO = {"health": True}
+        mem.put(obj, struct.pack("<II", vtable, 1))
+        mem.put(obj + 0x1C, struct.pack("<f", v))
+        lk.objs = [obj]
+    def val():
+        return struct.unpack("<f", mem.read(obj + 0x1C, 4))[0]
+    setup(30.0); mg.apply_locks(mem, True)
+    assert val() == 900.0                             # below 5% (50 of 1000): back to 90%
+    setup(80.0); mg.apply_locks(mem, True)
+    assert val() == 80.0                              # above 5%: damage is left alone
+    setup(0.0); mg.apply_locks(mem, True)
+    assert val() == 0.0                               # dead stays dead
+    setup(30.0, vtable=0); mg.apply_locks(mem, True)
+    assert val() == 30.0 and lk.objs == []            # the object is gone (fingerprint fails): untouched
+    setup(1e9); mg.apply_locks(mem, True)
+    assert val() == 1e9 and lk.objs == []             # garbage: untouched and dropped
+    lk.objs = []
+
+
+def test_godmode_is_re_armed_when_the_game_clears_it():
+    mem, instr, flag = FakeMemory(SparseMem()), 0x50000, 0x60000
+    mem.put(instr - 7, b"\x0f\xb6\x05" + struct.pack("<i", flag - instr))
+    mg.god_instr = None
+    mg.BACKEND = FakeBackend(FakeMemory(SparseMem()))
+    mg.BACKEND.scan_map = {mg.GOD_AOB: [instr]}
+    def state():
+        return mem.read(flag, 1)[0]
+    mem.put(flag, b"\x01")
+    assert mg.god_keep(1, mem) is False and state() == 1     # still on: nothing to do
+    mem.put(flag, b"\x00")                                  # the game clears it
+    assert mg.god_keep(1, mem) is True and state() == 1      # put back
+    mem.put(instr - 7, b"\x90" * 7)
+    mg.god_instr = None
+    try:
+        mg.god_keep(1, mem)
+        assert False, "must refuse unexpected code"
+    except OSError:
+        pass
+
+
+def test_fury_address_is_rbx_plus_eax_and_always_fresh():
+    lk = next(l for l in mg.LOCKS if l.name == "fury")
+    regs = {"rbx": 0x1000, "rax": 0xFFFFFFFF00000040}      # only the low 32 bits count
+    assert mg.obj_of(lk, regs) == 0x1040
+    assert mg.obj_of(next(l for l in mg.LOCKS if l.name == "nitro"), {"rcx": 0x99}) == 0x99
+    lk.objs = [0x1040]
+    assert mg.needs_capture(FakeMemory(SparseMem()), lk) is True and lk.objs == []   # never reuse an old capture
+
+
+def test_fury_fills_to_750_and_refuses_garbage():
+    import tempfile
+    mem, rec = FakeMemory(SparseMem()), 0x80000
+    lk = next(l for l in mg.LOCKS if l.name == "fury")
+    mg.run_window = lambda pid, m, pend, secs=0: [setattr(l, "objs", [rec]) for l in pend]
+    def put(v):
+        mem.put(rec, struct.pack("<f", v))
+    def get():
+        return struct.unpack("<f", mem.read(rec, 4))[0]
+    with tempfile.TemporaryDirectory() as tmp:
+        put(239.0)
+        assert "239 -> 750" in run_fill(tmp, mem, "fury") and get() == 750.0
+        assert "already full" in run_fill(tmp, mem, "fury")
+        put(1e9)                                           # not a fury value: leave it alone
+        assert "not found" in run_fill(tmp, mem, "fury") and get() == 1e9
+        assert "fury" not in run_fill(tmp, mem, "all")    # not part of "all"
+        assert "fury" in run_fill(tmp, mem, "all fury")   # but can be asked for next to it
+
+
+def test_continuous_fury_holds_the_bar_and_stops_when_off():
+    import tempfile
+    mem, rec = FakeMemory(SparseMem()), 0x90000
+    lk = next(l for l in mg.LOCKS if l.name == "fury")
+    windows = []
+    def fake_window(pid, m, pend, secs=0):
+        windows.append(secs)
+        for l in pend:
+            l.objs = [rec]
+    mg.run_window = fake_window
+    def put(v):
+        mem.put(rec, struct.pack("<f", v))
+    def get():
+        return struct.unpack("<f", mem.read(rec, 4))[0]
+    mg.FURY["on"], mg.FURY["next"] = False, 0.0
+    put(100.0); mg.fury_step(1, mem)
+    assert get() == 100.0 and windows == []                  # off: nothing happens
+    mg.FURY["on"] = True
+    mg.fury_step(1, mem)
+    assert get() == 750.0 and len(windows) == 1              # window, then full
+    put(300.0); mg.fury_step(1, mem)
+    assert get() == 750.0 and len(windows) == 1              # drained again: refilled, no new window yet
+    mg.FURY["next"] = 0.0
+    mg.fury_step(1, mem)
+    assert len(windows) == 2                                 # re-confirms the address on schedule
+    put(1e9); mg.fury_step(1, mem)
+    assert get() == 1e9 and lk.objs == []                    # not a fury value: dropped, untouched
+    mg.FURY["on"], mg.FURY["next"] = False, 0.0
+    with tempfile.TemporaryDirectory() as tmp:
+        assert "continuous mode on" in run_fill(tmp, mem, "fury=on") and mg.FURY["on"]
+        assert "continuous mode off" in run_fill(tmp, mem, "fury=off") and not mg.FURY["on"]
+        before = len(windows)
+        run_fill(tmp, mem, "fury=off")
+        assert len(windows) == before                        # off never captures or writes
+
+
+def build_player(mem, rcx=0x100000, height=357.5):
+    """A chain of five pointers ending at the struct with X, Z, Y."""
+    nodes = [0x200000, 0x300000, 0x400000, 0x500000, 0x600000]
+    cur = rcx
+    for off, node in zip(mg.POS_CHAIN, nodes):
+        mem.put(cur + off, struct.pack("<Q", node))
+        cur = node
+    addr = nodes[-1] + mg.POS_OFF
+    mem.put(addr, struct.pack("<3f", -186.0, height, -79.0))
+    return rcx, addr
+
+
+def test_up_rises_smoothly_then_lets_go():
+    import tempfile
+    mem = FakeMemory(SparseMem())
+    rcx, addr = build_player(mem)
+    mg.run_window = lambda pid, m, pend, secs=0: [setattr(l, "objs", [rcx]) for l in pend]
+    def z():
+        return struct.unpack("<3f", mem.read(addr, 12))[1]
+    mg.LIFT["on"] = False
+    with tempfile.TemporaryDirectory() as tmp:
+        assert "pos: X -186.0" in run_fill(tmp, mem, "pos") and z() == 357.5     # read only
+        assert "357.5 -> 367.5" in run_fill(tmp, mem, "up=10") and z() == 357.5  # nothing written yet
+        t0 = mg.LIFT["start"]
+        mg.lift_step(mem, t0 + 0.2)
+        assert abs(z() - 362.5) < 0.01                                           # halfway up
+        mg.lift_step(mem, t0 + 0.45)
+        assert z() == 367.5 and mg.LIFT["on"] is False                           # lands on the target, lets go
+        mem.put(addr + 4, struct.pack("<f", 360.0)); mg.lift_step(mem, t0 + 0.6)
+        assert z() == 360.0                                                      # never holds the height
+        for bad in ("up=0", "up=-3", "up=101", "up=abc"):
+            assert "give a height" in run_fill(tmp, mem, bad)
+        assert "unknown name" in run_fill(tmp, mem, "hover=3")              # hover is gone
+        assert "up" not in run_fill(tmp, mem, "all")
+
+
+def test_lift_gives_up_when_the_real_height_drifts():
+    import tempfile
+    mem = FakeMemory(SparseMem())
+    rcx, addr = build_player(mem)
+    mg.run_window = lambda pid, m, pend, secs=0: [setattr(l, "objs", [rcx]) for l in pend]
+    with tempfile.TemporaryDirectory() as tmp:
+        run_fill(tmp, mem, "up=10")
+        t0 = mg.LIFT["start"]
+        mg.lift_step(mem, t0 + 0.2)                                              # mid-rise
+        mem.put(addr + 4, struct.pack("<f", 100.0))                              # died / moved far away
+        mg.lift_step(mem, t0 + 0.3)
+        assert mg.LIFT["on"] is False
+        assert struct.unpack("<f", mem.read(addr + 4, 4))[0] == 100.0                      # nothing written after
+
+
+def jump_setup(mult=3.0):
+    mem = FakeMemory(SparseMem())
+    rcx, addr = build_player(mem)
+    body = addr - mg.POS_OFF
+    mg.JUMP.update(on=True, mult=mult, rcx=rcx, addr=addr, check=0.0, cur=None, last=-9.0, prev=None)
+    def vel(v):
+        mem.put(body + mg.JUMP_VEL_OFF, struct.pack("<f", v))
+    def z():
+        return struct.unpack("<3f", mem.read(addr, 12))[1]
+    vel(0.0)
+    return mem, addr, vel, z
+
+
+def test_jump_pushes_up_once_per_jump_and_never_while_standing():
+    mem, addr, vel, z = jump_setup(3.0)
+    extra = mg.jump_extra(3.0)
+    assert 1.9 < extra < 2.1                                  # about 2 m of push for 3x
+    for t in (0.0, 0.1, 0.2):
+        mg.jump_step(mem, t)
+    assert z() == 357.5                                       # standing: nothing
+    vel(3.26)                                                 # the jump starts
+    mg.jump_step(mem, 1.0)
+    mg.jump_step(mem, 1.2)
+    assert abs(z() - (357.5 + extra / 2)) < 0.01              # ramping up
+    mg.jump_step(mem, 1.45)
+    assert abs(z() - (357.5 + extra)) < 0.01 and mg.JUMP["cur"] is None
+    mg.jump_step(mem, 1.6)                                    # still rising: no second push
+    assert abs(z() - (357.5 + extra)) < 0.01
+    vel(3.26)
+    mg.jump_step(mem, 2.5)                                    # a new jump
+    mg.jump_step(mem, 2.95)
+    assert abs(z() - (357.5 + 2 * extra)) < 0.01
+
+
+def test_jump_ignores_fast_bodies_garbage_and_broken_chains():
+    mem, addr, vel, z = jump_setup()
+    mg.jump_step(mem, 0.0)                                    # first sample, standing
+    vel(3.26)                                                 # looks like a jump, but the body moves at 20 m/s
+    for i in range(1, 12):
+        mem.put(addr, struct.pack("<f", -186.0 + i))          # 1 m every 0.05 s
+        mg.jump_step(mem, i * 0.05)
+    assert z() == 357.5 and mg.JUMP["cur"] is None            # a car, not a jump: left alone
+    mem2, addr2, vel2, z2 = jump_setup()
+    vel2(1e9)                                                 # not a velocity
+    mg.jump_step(mem2, 0.0)
+    assert mg.JUMP["addr"] is None
+    mem3, addr3, vel3, z3 = jump_setup()
+    mem3.put(mg.JUMP["rcx"] + mg.POS_CHAIN[0], struct.pack("<Q", 0))
+    mg.jump_step(mem3, 5.0)                                   # the re-check sees a dead chain
+    assert mg.JUMP["addr"] is None
+    mg.JUMP["on"] = False
+
+
+def test_jump_mode_toggles_without_god():
+    import tempfile
+    mem = FakeMemory(SparseMem())
+    mg.GOD["on"], mg.JUMP["on"] = False, False
+    with tempfile.TemporaryDirectory() as tmp:
+        out = run_fill(tmp, mem, "jump=on")
+        assert "jump: on (4x jump)" in out
+        assert mg.JUMP["on"] and not mg.GOD["on"] and mg.JUMP["mult"] == 4.0
+        data = json.loads(run_fill(tmp, mem, "status"))
+        assert data["modes"]["jump"] is True
+        out = run_fill(tmp, mem, "jump=off")
+        assert "jump: off" in out and not mg.JUMP["on"]
+    mg.JUMP["on"] = False
+
+
+def test_jump_mode_rejects_bad_values():
+    import tempfile
+    mem = FakeMemory(SparseMem())
+    mg.JUMP["on"] = False
+    with tempfile.TemporaryDirectory() as tmp:
+        out = run_fill(tmp, mem, "jump=maybe")
+        assert "jump=on" in out and "jump=off" in out
+        assert not mg.JUMP["on"]
+        run_fill(tmp, mem, "jump=1")
+        assert mg.JUMP["on"]
+        run_fill(tmp, mem, "jump=0")
+        assert not mg.JUMP["on"]
+    mg.JUMP["on"] = False
+
+
+def test_jump_mode_bare_query_reports_state():
+    import tempfile
+    mem = FakeMemory(SparseMem())
+    mg.JUMP["on"] = False
+    with tempfile.TemporaryDirectory() as tmp:
+        out = run_fill(tmp, mem, "jump")
+        assert "off" in out and "jump=on" in out
+        run_fill(tmp, mem, "jump=on")
+        out = run_fill(tmp, mem, "jump")
+        assert "on (4x jump)" in out
+    mg.JUMP["on"] = False
+
+
+def test_god_mode_no_longer_touches_jump():
+    import tempfile
+    mem, instr, flag = FakeMemory(SparseMem()), 0x50000, 0x60000
+    mem.put(instr - 7, b"\x0f\xb6\x05" + struct.pack("<i", flag - instr))
+    mem.put(flag, b"\x00")
+    mg.god_instr = None
+    mg.BACKEND = FakeBackend(FakeMemory(SparseMem()))
+    mg.BACKEND.scan_map = {mg.GOD_AOB: [instr]}
+    mg.GOD["on"], mg.JUMP["on"] = False, True
+    with tempfile.TemporaryDirectory() as tmp:
+        out = run_fill(tmp, mem, "god=on")
+        assert mg.GOD["on"] and mg.JUMP["on"]       # the jump keeps its state
+        assert "pulo" not in out
+        mg.JUMP["on"] = False
+        run_fill(tmp, mem, "god=on")
+        assert mg.GOD["on"] and not mg.JUMP["on"]   # and stays off
+        run_fill(tmp, mem, "god=off")
+        assert not mg.GOD["on"] and not mg.JUMP["on"]
+        mem.put(flag, b"\x01")                       # the game already has godmode on
+        run_fill(tmp, mem, "god")                    # a query adopts godmode only
+        assert mg.GOD["on"] and not mg.JUMP["on"]
+    mg.GOD["on"] = mg.JUMP["on"] = False
+
+
+def test_god_on_tops_everything_up_first_but_off_and_status_do_not():
+    import tempfile
+    mem, instr, flag = FakeMemory(SparseMem()), 0x50000, 0x60000
+    mem.put(instr - 7, b"\x0f\xb6\x05" + struct.pack("<i", flag - instr))
+    mem.put(flag, b"\x00")
+    mg.god_instr = None
+    mg.BACKEND = FakeBackend(FakeMemory(SparseMem()))
+    mg.BACKEND.scan_map = {mg.GOD_AOB: [instr]}
+    mg.run_window = lambda pid, m, pend, secs=0: None            # nothing can be captured here
+    for lk in mg.LOCKS:
+        lk.objs = []
+    with tempfile.TemporaryDirectory() as tmp:
+        out = run_fill(tmp, mem, "god=on")
+        for name in ("water", "nitro", "rifle", "health", "thunder", "fuel", "car"):
+            assert name + ":" in out, name                      # every resource was attempted
+        assert "fury:" not in out and "scrap:" not in out        # but not the ones outside "all"
+        assert out.index("rifle:") < out.index("god:")           # first the fill, then godmode
+        for later in ("god=off", "god"):
+            out = run_fill(tmp, mem, later)
+            assert "water:" not in out and "god:" in out         # off and status leave the rest alone
+    mg.GOD["on"] = mg.JUMP["on"] = False
+
+
+def test_godmode_state_is_adopted_after_a_service_restart():
+    mem, instr, flag = FakeMemory(SparseMem()), 0x50000, 0x60000
+    mem.put(instr - 7, b"\x0f\xb6\x05" + struct.pack("<i", flag - instr))
+    mg.god_instr = None
+    mg.BACKEND = FakeBackend(FakeMemory(SparseMem()))
+    mg.BACKEND.scan_map = {mg.GOD_AOB: [instr]}
+    mem.put(flag, b"\x01")
+    mg.GOD["on"] = mg.JUMP["on"] = False
+    mg.god_sync(1, mem)
+    assert mg.GOD["on"] and not mg.JUMP["on"]   # the game has godmode: so do we, but not the jump
+    mem.put(flag, b"\x00")
+    mg.god_sync(1, mem)
+    assert not mg.GOD["on"] and not mg.JUMP["on"]
+    mem.put(flag, b"\x07")                                  # not a flag: keep the old state
+    mg.set_god(True); mg.set_jump(True); mg.god_sync(1, mem)
+    assert mg.GOD["on"] and mg.JUMP["on"]
+    mg.GOD["on"] = mg.JUMP["on"] = False
+
+
+def test_up_refuses_a_broken_chain_and_absurd_coordinates():
+    import tempfile
+    mem = FakeMemory(SparseMem())
+    rcx, addr = build_player(mem)
+    mg.run_window = lambda pid, m, pend, secs=0: [setattr(l, "objs", [rcx]) for l in pend]
+    with tempfile.TemporaryDirectory() as tmp:
+        mem.put(addr, struct.pack("<3f", float("nan"), 1.0, 2.0))
+        assert "Max not found" in run_fill(tmp, mem, "up=5")
+        mem.put(addr, struct.pack("<3f", 1e9, 1.0, 2.0))
+        assert "Max not found" in run_fill(tmp, mem, "up=5")
+        mem.put(rcx + mg.POS_CHAIN[0], struct.pack("<Q", 0))                       # dead pointer
+        assert "Max not found" in run_fill(tmp, mem, "up=5")
+    mg.run_window = lambda pid, m, pend, secs=0: None                              # nothing captured
+    with tempfile.TemporaryDirectory() as tmp:
+        assert "Max not found" in run_fill(tmp, mem, "pos")
+
+
+def test_status_running_reports_known_values():
+    import tempfile
+    real_car_addr = mg.car_addr
+    mem = FakeMemory(SparseMem())
+    for lk in mg.LOCKS:
+        lk.objs = []
+    mg.SCRAP.objs = []
+    health = next(l for l in mg.LOCKS if l.name == "health")
+    hobj = 0x20000
+    mem.put(hobj, struct.pack("<II", 0x41289298, 1))
+    mem.put(hobj + 0x1C, struct.pack("<f", 800.0))
+    health.objs = [hobj]
+    nitro = next(l for l in mg.LOCKS if l.name == "nitro")
+    mem.put(0x100, struct.pack("<f", 1.2))
+    mem.put(0x100 + 0x38, struct.pack("<I", 0x8D5613DD))
+    nitro.objs, nitro.mine, nitro.peak = [0x100], None, 0.0
+    water = next(l for l in mg.LOCKS if l.name == "water")
+    wobj = 0x21000
+    mem.put(wobj + 8, struct.pack("<I", 8))
+    mem.put(wobj + 0xC, struct.pack("<f", 640.0))
+    water.objs = [wobj]
+    fuel = next(l for l in mg.LOCKS if l.name == "fuel")
+    fobj = 0x22000
+    mem.put(fobj, struct.pack("<I", 0x5AEFC271))
+    mem.put(fobj + 8, struct.pack("<I", 4))
+    mem.put(fobj + 0xC, struct.pack("<f", 22.0))
+    fuel.objs = [fobj]
+    for name, addr, ident, count in (("rifle", 0x23000, 0x33F90C70, 7),
+                                     ("shotgun", 0x24000, 0xA83A99C8, 4),
+                                     ("thunder", 0x25000, 0xDE7296A9, 0)):
+        mem.put(addr, struct.pack("<IH", ident, count))
+        next(l for l in mg.LOCKS if l.name == name).objs = [addr]
+    mg.car_addr = lambda m: 0x70000
+    mem.put(0x70000, struct.pack("<f", 60.0))
+    rec = 0x30000
+    mem.put(rec, struct.pack("<II", 0x61B297C4, 0) + struct.pack("<I", 0x44) + struct.pack("<f", 51.0))
+    mg.SCRAP.objs = [rec]
+    mg.GOD["on"], mg.JUMP["on"], mg.FURY["on"] = False, True, False
+    mg.AUTO = {"nitro": True, "car": True}
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            mg.REQ, mg.RES = os.path.join(tmp, "fill"), os.path.join(tmp, "result")
+            open(mg.REQ, "w").write("fury=off")
+            mg.serve_fill(1, mem)
+            data = json.loads(run_fill(tmp, mem, "status"))
+        assert data["service"] == "active"
+        assert data["game"]["running"] is True and data["game"]["pid"] == 1
+        assert data["modes"] == {"god": False, "jump": True, "fury": False, "auto": ["car", "nitro"]}
+        assert data["values"]["health"] == {"value": 800.0, "max": 1000.0}
+        assert abs(data["values"]["nitro"]["value"] - 1.2) < 1e-6
+        assert data["values"]["nitro"]["max"] == 1.0    # 1.2 charges seen so far: one whole charge
+        assert data["values"]["car"] == {"value": 60.0, "max": 100.0}
+        assert data["values"]["water"] == {"value": 640.0, "max": 1000.0}
+        assert data["values"]["fuel"] == {"value": 22.0, "max": 44.0}
+        assert data["values"]["scrap"] == {"value": 51.0, "max": 999999.0}
+        assert data["values"]["ammo"] == {
+            "rifle": {"value": 7, "max": 15},
+            "shotgun": {"value": 4, "max": 7},
+            "thunder": {"value": 0, "max": 15}}
+        assert data["last_result"] == "fury: continuous mode off"
+    finally:
+        mg.car_addr = real_car_addr
+        mg.GOD["on"], mg.JUMP["on"] = False, False
+        for lk in mg.LOCKS:
+            lk.objs = []
+        mg.SCRAP.objs = []
+
+
+def test_ammo_capacity_is_the_top_belt_level():
+    # ammo belt levels 1..5 hold shotgun 3/4/5/6/7, rifle 5/7/10/12/15, thunderpoon 5/7/10/12/15
+    assert mg.AMMO_MAX == {"shotgun": 7, "rifle": 15, "thunder": 15}
+    for lk in mg.LOCKS:
+        if lk.name in mg.AMMO_MAX:
+            assert lk.fill == lk.full == lk.trigger == mg.AMMO_MAX[lk.name]
+    mem = FakeMemory(SparseMem())
+    rifle = next(l for l in mg.LOCKS if l.name == "rifle")
+    obj = 0x23000
+    mem.put(obj, struct.pack("<IH", 0x33F90C70, 17))      # above the top level: shown, not adopted
+    rifle.objs = [obj]
+    try:
+        got = mg.status_payload(1, mem)["values"]["ammo"]["rifle"]
+        assert got == {"value": 17, "max": 15}
+        assert rifle.fill == 15
+    finally:
+        rifle.objs = []
+
+
+def test_status_scans_for_scrap_when_unknown_and_backs_off():
+    import tempfile
+    mem = FakeMemory(SparseMem())
+    rec = 0x30000
+    mem.put(rec, struct.pack("<II", 0x61B297C4, 0) + struct.pack("<I", 0x44) + struct.pack("<f", 77.0))
+    calls = []
+    real_scan, real_now = mg.scan_objects, mg.time.time
+    mg.scan_objects = lambda pid, m, lk: calls.append(lk.name) or [rec]
+    mg.SCRAP.objs, mg.SCRAP.next_try = [], 0.0
+    clock = [1000.0]
+    mg.time.time = lambda: clock[0]
+    try:
+        assert mg.status_payload(1, mem)["values"]["scrap"]["value"] == 77.0
+        mg.SCRAP.objs = []                      # lost again: waits before scanning anew
+        mg.status_payload(1, mem)
+        assert calls == ["scrap"]
+        clock[0] += 31
+        mg.status_payload(1, mem)
+        assert calls == ["scrap", "scrap"]
+    finally:
+        mg.scan_objects, mg.time.time = real_scan, real_now
+        mg.SCRAP.objs, mg.SCRAP.next_try = [], 0.0
+
+
+def test_fuel_is_found_by_scan_and_its_max_follows_the_game_peak():
+    mem = FakeMemory(SparseMem())
+    fobj = 0x22000
+    mem.put(fobj, struct.pack("<I", 0x5AEFC271))
+    mem.put(fobj + 8, struct.pack("<I", 4))
+    mem.put(fobj + 0xC, struct.pack("<f", 48.5))
+    fuel = next(l for l in mg.LOCKS if l.name == "fuel")
+    assert fuel.fp == {0: (0x5AEFC271, 0x07CDE9F2), 8: 4} and fuel.scan is True
+    fuel.objs, fuel.full, fuel.next_look = [], 44.0, 0.0
+    calls = []
+    real_scan = mg.scan_objects
+    mg.scan_objects = lambda pid, m, lk: calls.append(lk.name) or (
+        [fobj] if lk.name == "fuel" else [])
+    mg.SCRAP.objs, mg.SCRAP.next_try = [], 1e18
+    try:
+        got = mg.status_payload(1, mem)["values"]["fuel"]
+        assert got["value"] == 48.5 and got["max"] == 48.5   # above the old 44
+        mem.put(fobj + 0xC, struct.pack("<f", 30.0))
+        got = mg.status_payload(1, mem)["values"]["fuel"]
+        assert got["value"] == 30.0 and got["max"] == 48.5   # the peak stays
+        assert fuel.full == 48.5
+        assert calls.count("fuel") == 1                       # known now: no rescan
+    finally:
+        mg.scan_objects = real_scan
+        fuel.objs, fuel.full, fuel.next_look = [], 44.0, 0.0
+        mg.SCRAP.objs, mg.SCRAP.next_try = [], 0.0
+
+
+def test_nitro_max_follows_the_charges_this_save_reaches():
+    mem = FakeMemory(SparseMem())
+    nitro = next(l for l in mg.LOCKS if l.name == "nitro")
+    obj = 0x100
+    mem.put(obj + 0x38, struct.pack("<I", 0x8D5613DD))
+    nitro.objs, nitro.mine, nitro.peak = [obj], None, 0.0
+
+    def read(value):
+        mem.put(obj, struct.pack("<f", value))
+        return mg.status_payload(1, mem)["values"]["nitro"]
+    try:
+        assert read(3.0) == {"value": 3.0, "max": 3.0}      # three charges, not four
+        assert read(1.5) == {"value": 1.5, "max": 3.0}      # the peak stays
+        assert read(3.4)["max"] == 3.0                      # a part charge does not add a whole one
+        assert read(2.6)["max"] == 3.0
+    finally:
+        nitro.objs, nitro.mine, nitro.peak = [], None, 0.0
+
+
+def test_nitro_refills_only_to_the_capacity_the_game_showed():
+    lk, mem = nitro(), FakeMemory(FakeMem())
+    lk.peak = 0.0
+    lk.objs = [0x100]
+    mem.put(0x100, 2.0)                  # idle at full: two charges
+    try:
+        mg.apply_locks(mem, True)
+        assert lk.peak == 2.0 and mem.get(0x100) == 2.0
+        mem.put(0x100, 0.5)
+        mg.apply_locks(mem, True)
+        assert mem.get(0x100) == 2.0     # never the fixed 4
+    finally:
+        lk.peak = 0.0
+        lk.objs, lk.mine = [], None
+
+
+def test_manual_nitro_fill_uses_the_capacity_not_four():
+    import tempfile
+    lk, mem = nitro(), FakeMemory(FakeMem())
+    lk.objs, lk.mine, lk.peak = [0x100], 0x100, 0.0
+    mem.put(0x100, 2.0)
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            run_fill(tmp, mem, "nitro")          # sees 2.0 at rest: capacity two
+            mem.put(0x100, 0.4)
+            assert "0.4 -> 2" in run_fill(tmp, mem, "nitro")
+            assert mem.get(0x100) == 2.0
+            lk.peak = 0.0
+            mem.put(0x100, 0.4)
+            assert "capacity unknown" in run_fill(tmp, mem, "nitro")
+            assert abs(mem.get(0x100) - 0.4) < 1e-6
+    finally:
+        lk.peak, lk.objs, lk.mine = 0.0, [], None
+
+
+def test_fuel_scan_accepts_both_known_ids():
+    mem = FakeMemory(SparseMem())
+    fuel = next(l for l in mg.LOCKS if l.name == "fuel")
+    old, new, other = 0x22000, 0x23000, 0x24000
+    for addr, ident in ((old, 0x07CDE9F2), (new, 0x5AEFC271), (other, 0x11111111)):
+        mem.put(addr, struct.pack("<I", ident))
+        mem.put(addr + 8, struct.pack("<I", 4))
+        mem.put(addr + 0xC, struct.pack("<f", 40.0))
+    assert mg.obj_ok(mem, fuel, old) and mg.obj_ok(mem, fuel, new)
+    assert not mg.obj_ok(mem, fuel, other)
+
+
+def test_water_is_found_by_its_stat_record_and_still_guarded_for_captures():
+    mem = FakeMemory(SparseMem())
+    water = next(l for l in mg.LOCKS if l.name == "water")
+    assert water.scan is True and water.scan_fp == {0: 0xC5326494, 8: 8}
+    assert water.fp == {8: 8}                       # a ptrace capture keeps the loose guard
+    rec = 0x25000
+    mem.put(rec, struct.pack("<II", 0xC5326494, 0x113B) + struct.pack("<I", 8) + struct.pack("<f", 500.0))
+    other = 0x26000                                  # same type, another stat: not the water
+    mem.put(other, struct.pack("<II", 0x12345678, 0) + struct.pack("<I", 8) + struct.pack("<f", 500.0))
+    assert mg.fp_ok(mem, water.scan_fp, rec) and not mg.fp_ok(mem, water.scan_fp, other)
+    assert mg.obj_ok(mem, water, rec) and mg.obj_ok(mem, water, other)
+    water.objs = [rec]
+    try:
+        got = mg.status_payload(1, mem)["values"]["water"]
+        assert got == {"value": 500.0, "max": 1000.0}
+    finally:
+        water.objs = []
+
+
+def test_nitro_is_not_written_while_the_capacity_is_unknown():
+    lk, mem = nitro(), FakeMemory(FakeMem())
+    lk.peak = 0.0
+    lk.objs = [0x100]
+    mem.put(0x100, 0.5)
+    try:
+        mg.apply_locks(mem, True)
+        assert mem.get(0x100) == 0.5
+    finally:
+        lk.objs, lk.mine = [], None
+
+
+def test_status_rescans_scrap_when_the_known_records_are_gone():
+    mem = FakeMemory(SparseMem())
+    old, new = 0x30000, 0x31000
+    mem.put(new, struct.pack("<II", 0x61B297C4, 0) + struct.pack("<I", 0x44) + struct.pack("<f", 119.0))
+    real_scan, real_now = mg.scan_objects, mg.time.time
+    mg.scan_objects = lambda pid, m, lk: [new] if lk.name == "scrap" else []
+    mg.time.time = lambda: 5000.0
+    mg.SCRAP.objs, mg.SCRAP.next_try = [old], 0.0      # stale: another save was loaded
+    try:
+        assert mg.status_payload(1, mem)["values"]["scrap"]["value"] == 119.0
+    finally:
+        mg.scan_objects, mg.time.time = real_scan, real_now
+        mg.SCRAP.objs, mg.SCRAP.next_try = [], 0.0
+
+
+def test_status_omits_bad_values_and_writes_nothing():
+    import tempfile
+    mem = FakeMemory(FakeMem())
+    for lk in mg.LOCKS:
+        lk.objs = []
+    mg.SCRAP.objs = []
+    nitro = next(l for l in mg.LOCKS if l.name == "nitro")
+    mem.put(0x100, 0.0)
+    struct.pack_into("<I", mem._f.buf, 0x100, 3)   # integer 3 read as a float
+    nitro.objs, nitro.mine = [0x100], None
+    mg.GOD["on"], mg.JUMP["on"], mg.FURY["on"] = False, False, False
+    mg.AUTO = {"nitro": True}
+    def no_car(m):
+        raise OSError("no car")
+    real_car_addr = mg.car_addr
+    mg.car_addr = no_car
+    try:
+        before = bytes(mem._f.buf)
+        with tempfile.TemporaryDirectory() as tmp:
+            data = json.loads(run_fill(tmp, mem, "status"))
+        assert data["values"] == {}
+        assert bytes(mem._f.buf) == before
+        assert data["modes"]["auto"] == ["nitro"]
+    finally:
+        mg.car_addr = real_car_addr
+        for lk in mg.LOCKS:
+            lk.objs = []
+        nitro.mine = None
+
+
+def test_status_with_game_closed_and_other_commands_wait():
+    import tempfile
+    mg.AUTO = {"nitro": True}
+    mg.LAST_RESULT = None
+    with tempfile.TemporaryDirectory() as tmp:
+        mg.REQ, mg.RES = os.path.join(tmp, "fill"), os.path.join(tmp, "result")
+        open(mg.REQ, "w").write("status")
+        mg.serve_fill(None, None)
+        data = json.loads(open(mg.RES).read())
+        assert data["service"] == "active"
+        assert data["game"]["running"] is False and data["game"]["pid"] is None
+        assert data["values"] == {}
+        assert data["modes"]["auto"] == ["nitro"]
+        assert "last_result" not in data
+        open(mg.REQ, "w").write("water")
+        mg.serve_fill(None, None)
+        assert "closed" in open(mg.RES).read()
+
+
+def test_auto_sets_and_clears_at_runtime():
+    import tempfile
+    mem = FakeMemory(SparseMem())
+    nitro = next(l for l in mg.LOCKS if l.name == "nitro")
+    mem.put(0x100, struct.pack("<f", 1.2))
+    mem.put(0x100 + 0x38, struct.pack("<I", 0x8D5613DD))
+    nitro.objs, nitro.mine = [0x100], None
+    for lk in mg.LOCKS:
+        if lk is not nitro:
+            lk.objs = []
+    mg.GOD["on"] = False
+    with tempfile.TemporaryDirectory() as tmp:
+        out = run_fill(tmp, mem, "auto=nitro,car")
+        assert out.strip() == "auto: on for nitro car"
+        assert mg.AUTO == {"nitro": True, "car": True}
+        data = json.loads(run_fill(tmp, mem, "status"))
+        assert data["modes"]["auto"] == ["car", "nitro"]
+        out = run_fill(tmp, mem, "auto=off")
+        assert "auto: off" in out
+        assert mg.AUTO == {}
+        mg.apply_locks(mem, True)
+        assert abs(struct.unpack("<f", mem.read(0x100, 4))[0] - 1.2) < 1e-6
+    nitro.objs, nitro.mine = [], None
+
+
+def test_auto_rejects_unknown_and_keeps_old():
+    import tempfile
+    mem = FakeMemory(SparseMem())
+    mg.AUTO = {"nitro": True}
+    with tempfile.TemporaryDirectory() as tmp:
+        out = run_fill(tmp, mem, "auto=nitro,banana")
+        assert "banana" in out and "unknown" in out
+        assert mg.AUTO == {"nitro": True}
+        out = run_fill(tmp, mem, "auto=")
+        assert "give names" in out
+        assert mg.AUTO == {"nitro": True}
+
+
+def test_auto_survives_game_restart():
+    nitro = next(l for l in mg.LOCKS if l.name == "nitro")
+    mg.AUTO = {"nitro": True, "car": True}
+    mg.GOD["on"], mg.JUMP["on"], mg.FURY["on"] = True, True, True
+    nitro.objs = [0x100]
+    mg.reset_run_state()
+    assert mg.AUTO == {"nitro": True, "car": True}
+    assert mg.GOD["on"] is False and mg.JUMP["on"] is False and mg.FURY["on"] is False
+    assert nitro.objs == []
+    mg.GOD["on"] = mg.JUMP["on"] = mg.FURY["on"] = False
+
+
+def test_status_reports_the_game_build_and_whether_it_is_supported():
+    mem = FakeMemory(SparseMem())
+    real = mg.SUPPORTED_BUILDS
+    mg.BUILD_CACHE.clear()
+    try:
+        mg.SUPPORTED_BUILDS = {"1:00000001"}
+        game = mg.status_payload(7, mem)["game"]
+        assert game == {"running": True, "pid": 7, "build": "1:00000001",
+                        "supported": True}
+        mg.BUILD_CACHE.clear()
+        mg.SUPPORTED_BUILDS = {"9:00000009"}
+        assert mg.status_payload(7, mem)["game"]["supported"] is False
+        closed = mg.status_payload(None, None)["game"]
+        assert closed == {"running": False, "pid": None, "build": None,
+                          "supported": None}
+    finally:
+        mg.SUPPORTED_BUILDS = real
+        mg.BUILD_CACHE.clear()
+
+
+def test_fresh_status_scans_every_scan_lock_now():
+    mem = FakeMemory(SparseMem())
+    health = next(l for l in mg.LOCKS if l.name == "health")
+    hobj = 0x20000
+    mem.put(hobj, struct.pack("<II", 0x41289298, 1))
+    mem.put(hobj + 0x1C, struct.pack("<f", 934.0))
+    real_scan = mg.scan_objects
+    mg.scan_objects = lambda pid, m, lk: [hobj] if lk.name == "health" else []
+    health.objs, health.next_scan, health.scan_gap = [], 1e18, mg.SCAN_MAX
+    mg.SCRAP.objs, mg.SCRAP.next_try = [], 1e18
+    try:
+        assert "health" not in mg.status_payload(1, mem)["values"]   # backoff: no scan
+        got = mg.status_payload(1, mem, fresh=True)["values"]["health"]
+        assert got == {"value": 934.0, "max": 1000.0}
+    finally:
+        mg.scan_objects = real_scan
+        health.objs, health.next_scan, health.scan_gap = [], 0.0, mg.SCAN_GAP
+        mg.SCRAP.objs, mg.SCRAP.next_try = [], 0.0
+
+
+def test_status_fresh_request_is_a_read_only_status():
+    import tempfile
+    mem = FakeMemory(SparseMem())
+    with tempfile.TemporaryDirectory() as tmp:
+        data = json.loads(run_fill(tmp, mem, "status=fresh"))
+    assert data["service"] == "active" and "values" in data
+
+
+def test_nitro_status_prefers_the_charged_object_over_idle_ones():
+    mem = FakeMemory(SparseMem())
+    nitro = next(l for l in mg.LOCKS if l.name == "nitro")
+    for addr, value in ((0x100, 0.0), (0x200, 3.0), (0x300, 0.0)):
+        mem.put(addr, struct.pack("<f", value))
+        mem.put(addr + 0x38, struct.pack("<I", 0x8D5613DD))
+    nitro.objs, nitro.mine, nitro.peak = [0x100, 0x200, 0x300], None, 0.0
+    try:
+        got = mg.status_payload(1, mem)["values"]["nitro"]
+        assert got["value"] == 3.0
+    finally:
+        nitro.objs, nitro.mine, nitro.peak = [], None, 0.0
+
+
+def test_ammo_table_is_found_by_its_neighbours_and_read_without_tracing():
+    mem = FakeMemory(SparseMem())
+    base = 0x80000000
+    mem.put(base, bytes(0x400))
+    ids = {"shotgun": 0xA83A99C8, "thunder": 0xDE7296A9, "other": 0x97F610E7,
+           "rifle": 0x33F90C70}
+
+    def table(at, counts):
+        for k, (name, count) in enumerate(counts):
+            mem.put(at + 8 * k, struct.pack("<IHH", ids[name], count, 1))
+    table(base + 0x100, [("shotgun", 3), ("thunder", 7), ("other", 0), ("rifle", 9)])
+    table(base + 0x200, [("shotgun", 0), ("thunder", 0), ("other", 0), ("rifle", 0)])
+    mg.BACKEND = FakeBackend(FakeMemory(SparseMem()))
+    mg.BACKEND.regions_list = [(base, base + 0x400, "rw-p")]
+    locks = {n: next(l for l in mg.LOCKS if l.name == n) for n in mg.AMMO_NAMES}
+    for lk in locks.values():
+        lk.objs, lk.next_look = [], 0.0
+    try:
+        found = mg.scan_ammo_table(1, mem)
+        assert found == {"shotgun": base + 0x100, "thunder": base + 0x108,
+                         "rifle": base + 0x118}          # the all-zero copy is ignored
+        got = mg.status_payload(1, mem, fresh=True)["values"]["ammo"]
+        assert got["rifle"]["value"] == 9 and got["shotgun"]["value"] == 3
+        assert got["thunder"]["value"] == 7
+        assert got["rifle"]["max"] == 15 and got["thunder"]["max"] == 15
+    finally:
+        for lk in locks.values():
+            lk.objs, lk.next_look = [], 0.0
+
+
+if __name__ == "__main__":
+    for name, fn in list(globals().items()):
+        if name.startswith("test_"):
+            fn()
+            print("ok", name)

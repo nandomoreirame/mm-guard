@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Top up Mad Max resources right now. Asks the running mm-guard service.
+
+Usage: mm-fill [all | water nitro rifle shotgun thunder health fuel car ...]   (default: all)
+       mm-fill --help
+"""
+import os, sys, time
+
+DIR = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "mm-guard")
+REQ, RES = os.path.join(DIR, "fill"), os.path.join(DIR, "result")
+
+HELP = """mm-fill: top up Mad Max resources now, through the mm-guard service.
+
+Usage:
+  mm-fill [resource ...]
+  mm-fill --help
+
+Resources (default: all):
+  all       every one below
+  health    Max's health (1000)
+  water     canteen water (1000)
+  car       Magnum Opus health (100)
+  fuel      car fuel (the tank size the game showed)
+  nitro     car nitro (the charges the game showed)
+  rifle     rifle ammo in the bag (15)
+  shotgun   shotgun ammo in the bag (7)
+  thunder   Thunderpoon charges in the bag (15)
+
+Outside "all" (they take a value):
+  scrap[=N] ADDS N scrap (default 5000; 999999 total limit)
+  fury      fills the fury bar once (750). If it is not found, start a fight
+  fury=on   continuous mode: the service keeps the fury bar full (it never drains)
+            until you run fury=off. Restart the service and it goes back to off
+  up[=N]    lifts Max N meters in 0.4 s (default 10, maximum 100), then he falls
+  pos       shows Max's coordinates (read only)
+  god=on    first does the same as "all" (fills everything), then turns on: Max is
+            invulnerable and, if his health still drops below 5%, it goes back to
+            90%; the car takes normal damage but never goes below 5% (Chumbucket
+            repairs it). god=off turns it off; with no value it shows the state.
+            The game sometimes zeroes the byte (cutscene, mission): the service
+            turns it back on and notes it in the log (journalctl --user -u mm-guard).
+            It may make enemies invulnerable too: test it and turn it off if so
+  jump=on   turns on the 4x higher jump (on foot only). jump=off turns it off; with
+            no value it shows the state
+  auto=a,b  keeps those resources full on its own (e.g. auto=nitro,car).
+            auto=off turns it off
+  status    shows the service, game, modes and values as JSON
+  --json    with status, prints the raw answer (without --json the output is the same)
+
+Examples:
+  mm-fill                 fill everything
+  mm-fill water health    only water and health
+  mm-fill fuel            only fuel
+  mm-fill scrap           add 5000 scrap
+  mm-fill scrap=20000     add 20000
+  mm-fill god=on          turn on godmode
+  mm-fill god=off         turn it off
+
+Each resource answers with the value before and after ("water: 120 -> 1000"),
+"already full" or "not found", with a hint of what to do.
+Some are only found in a certain situation: nitro in a vehicle, ammo with the
+weapons inventory open. If one is missing, repeat the command in that situation.
+The service must be running: systemctl --user status mm-guard
+"""
+
+def main():
+    if any(a in ("-h", "--help", "help") for a in sys.argv[1:]):
+        print(HELP, end="")
+        return
+    raw = "--json" in sys.argv[1:]
+    args = [a for a in sys.argv[1:] if a != "--json"]
+    if not os.path.isdir(DIR):
+        sys.exit("mm-guard is not running with the game open (systemctl --user status mm-guard)")
+    try:
+        os.remove(RES)
+    except OSError:
+        pass
+    tmp = REQ + ".tmp"
+    with open(tmp, "w") as f:
+        f.write(" ".join(args) or ("status" if raw else "all"))
+    os.replace(tmp, REQ)
+    end = time.time() + 15
+    while time.time() < end:
+        if os.path.exists(RES):
+            time.sleep(0.05)
+            print(open(RES).read(), end="")
+            return
+        time.sleep(0.1)
+    try:
+        os.remove(REQ)
+    except OSError:
+        pass
+    sys.exit("no answer from mm-guard in 15 s. Service stopped or game closed? "
+             "Start it with: systemctl --user start mm-guard")
+
+main()
