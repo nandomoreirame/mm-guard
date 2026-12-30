@@ -25,13 +25,26 @@ Mad Max's campaign asks you to farm nitro, water, fuel, ammo and scrap again and
 
 You need Linux with a systemd user session, Mad Max running through Proton, and Python 3.14. Building the window also needs GTK 4, libadwaita and PyGObject (tested with GTK 4.24, libadwaita 1.10 and PyGObject 3.58).
 
-**1. The window.** From a clone of this repository:
+**1. The window.** Pick one.
 
-```sh
-tools/install.sh
-```
+- *From a release* (tested on CachyOS; it should work on Arch-based distros): download `mm-guard-<tag>-linux-x86_64.tar.gz` and its `.sha256` from the [releases page](https://github.com/nandomoreirame/mm-guard/releases), check it, and run the window from the extracted folder:
 
-This builds the window with PyInstaller and installs it for your user, with no root: the binary in `~/.local/lib/mm-guard-window`, a `mm-window` link in `~/.local/bin`, and an "MM-Guard" entry with an icon in your launcher. `tools/install.sh --help` lists the other options.
+  ```sh
+  sha256sum -c mm-guard-<tag>-linux-x86_64.tar.gz.sha256
+  tar -xzf mm-guard-<tag>-linux-x86_64.tar.gz
+  cd mm-guard-<tag>-linux-x86_64
+  window/mm-window
+  ```
+
+  The tarball is built on Arch Linux because the bundle carries the build machine's GTK libraries; on another distro, build from source.
+
+- *From source*, from a clone of this repository:
+
+  ```sh
+  tools/install.sh
+  ```
+
+  This builds the window with PyInstaller and installs it for your user, with no root: the binary in `~/.local/lib/mm-guard-window`, a `mm-window` link in `~/.local/bin`, and an "MM-Guard" entry with an icon in your launcher. `tools/install.sh --help` lists the other options.
 
 **2. The service.** The service holds the only privilege: a root-owned copy of Python that has `CAP_SYS_PTRACE`. There is no installer for it yet, so these are the steps the author runs. They have not been tested on a clean machine.
 
@@ -58,7 +71,7 @@ systemctl --user daemon-reload
 systemctl --user enable --now mm-guard
 ```
 
-Re-run `sudo sh tools/dev-install.sh` and `systemctl --user restart mm-guard` after you update the service code.
+Run the first four commands from the extracted tarball or from a clone: both have `tools/dev-install.sh`. Re-run `sudo sh tools/dev-install.sh` and `systemctl --user restart mm-guard` after you update the service code.
 
 ## Usage
 
