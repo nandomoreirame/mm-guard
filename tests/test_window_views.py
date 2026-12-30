@@ -130,6 +130,20 @@ def test_nitro_has_one_segment_per_charge_and_a_spent_charge_empties_one():
     assert "segments" not in by_key(views.resource_tiles({}), "nitro")
 
 
+def test_hide_all_command_lists_every_type_or_turns_off():
+    assert views.hide_all_command(["dig", "legend"], True) == "hide=dig,legend"
+    assert views.hide_all_command(["dig"], False) == "hide=off"
+    assert views.hide_all_command([], True) == "hide=off"
+
+
+def test_hide_command_adds_and_removes_map_types():
+    assert views.hide_command([], "scarecrow", True) == "hide=scarecrow"
+    assert views.hide_command(["scarecrow"], "deathrun", True) == "hide=deathrun,scarecrow"
+    assert views.hide_command(["deathrun", "scarecrow"], "scarecrow", False) == "hide=deathrun"
+    assert views.hide_command(["scarecrow"], "scarecrow", False) == "hide=off"
+    assert views.hide_active(["scarecrow"], "scarecrow") and not views.hide_active([], "deathrun")
+
+
 def test_scrap_command_validates_range():
     assert views.scrap_command("5000") == "scrap=5000"
     for bad in ("", "0", "-3", "abc", "1000000"):

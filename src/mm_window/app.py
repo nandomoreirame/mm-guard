@@ -15,13 +15,14 @@ from mm_window import about, cursor, fake, fonts, i18n, theme
 from mm_window import views
 from mm_window.about_tab import AboutTab
 from mm_window.logs_tab import LogsTab
+from mm_window.map_tab import MapTab
 from mm_window.modes_tab import ModesTab
 from mm_window.resources_tab import ResourcesTab
 from mm_window.service_tab import ServiceTab
 
 APP_ID = "io.github.mmguard.Window"
-TAB_PAGES = ("resources", "modes", "logs", "about")
-PAGES = ("resources", "modes", "service", "logs", "about")
+TAB_PAGES = ("resources", "modes", "map", "logs", "about")
+PAGES = ("resources", "modes", "map", "service", "logs", "about")
 TAB_ICONS = {"logs": "mmw-list-symbolic", "about": "mmw-info-symbolic"}
 DOTS = ("mmw-dot-active", "mmw-dot-idle", "mmw-dot-bad")
 
@@ -107,6 +108,13 @@ class Window(Adw.ApplicationWindow):
                     on_up=lambda text:
                     self.send_command(views.up_command(text)))
                 self.stack.add_named(self.modes_tab, page)
+            elif page == "map":
+                self.map_tab = MapTab(
+                    on_hide=lambda key, on, current:
+                    self.send_command(views.hide_command(current, key, on)),
+                    on_hide_all=lambda on, keys:
+                    self.send_command(views.hide_all_command(keys, on)))
+                self.stack.add_named(self.map_tab, page)
             elif page == "logs":
                 self.logs_tab = LogsTab()
                 self.stack.add_named(self.logs_tab, page)
@@ -172,6 +180,7 @@ class Window(Adw.ApplicationWindow):
         self._footer_token = 0
         self.resources_tab.refresh({})
         self.modes_tab.refresh({})
+        self.map_tab.refresh({})
         self._update_actions()
         cursor.apply_pointer(self)
 
@@ -219,6 +228,7 @@ class Window(Adw.ApplicationWindow):
         self.service_tab.refresh(status, unit_active)
         self.resources_tab.refresh(status.values)
         self.modes_tab.refresh(status.modes)
+        self.map_tab.refresh(status.modes)
         self.about_tab.refresh(status.build, status.supported)
         self._update_actions()
 
@@ -273,6 +283,7 @@ class Window(Adw.ApplicationWindow):
             and not self._cmd_in_flight
         self.resources_tab.set_enabled(ok)
         self.modes_tab.set_enabled(ok)
+        self.map_tab.set_enabled(ok)
         if time.monotonic() >= self._footer_until:
             self.footer_label.set_label(self._resting_footer(st).upper())
 
@@ -322,13 +333,13 @@ def _smoke_checks(win):
     assert win.get_default_size() == (580, 530), win.get_default_size()
     assert win.get_size_request() == (400, 400)
     assert [b.mmw_page for b in win.tab_buttons] == [
-        "resources", "modes", "logs", "about"]
-    assert [b.get_label().lower() for b in win.tab_buttons[:2]] == [
-        "resources", "modes"]                     # Modes stays a text tab
+        "resources", "modes", "map", "logs", "about"]
+    assert [b.get_label().lower() for b in win.tab_buttons[:3]] == [
+        "resources", "modes", "map"]              # Modes and Map stay text tabs
     assert all(b.get_label() is None and b.get_tooltip_text()
-               for b in win.tab_buttons[2:])      # Logs and About: icons with a name
-    assert win.tab_buttons[2].get_ancestor(Gtk.Box) is win.tab_buttons[3].get_ancestor(Gtk.Box)
-    assert win.tab_buttons[2].get_parent().get_parent().has_css_class("mmw-titlebar")
+               for b in win.tab_buttons[3:])      # Logs and About: icons with a name
+    assert win.tab_buttons[3].get_ancestor(Gtk.Box) is win.tab_buttons[4].get_ancestor(Gtk.Box)
+    assert win.tab_buttons[3].get_parent().get_parent().has_css_class("mmw-titlebar")
     assert win.status_label.get_label().lower() == "waiting"
     assert win.status_label.get_ancestor(Gtk.Box) is win.footer
     assert win.refresh_btn.get_ancestor(ResourcesTab) is win.resources_tab
@@ -502,6 +513,36 @@ def main(argv=None):
         assert win.refresh_btn.get_sensitive()
         print("SMOKE_OK resources-tab", flush=True)
 
+    def _smoke_map_tab(win):
+        tab = win.map_tab
+        win.apply_status(win.client.status(), True)
+        seen = [s for s in win.fake_transport.seen if not s.startswith("status")]
+        tab.switches["scarecrow"].set_active(True)
+        win.apply_status(win.client.status(), True)
+        tab.switches["deathrun"].set_active(True)
+        win.apply_status(win.client.status(), True)
+        tab.switches["scarecrow"].set_active(False)
+        cmds = [s for s in win.fake_transport.seen
+                if not s.startswith("status")][len(seen):]
+        assert cmds == ["hide=scarecrow", "hide=deathrun,scarecrow",
+                        "hide=deathrun"], cmds
+        win.fake_transport.modes["hidden"] = []
+        before = len(win.fake_transport.seen)
+        win.apply_status(win.client.status(), True)
+        assert not any(sw.get_active() for sw in tab.switches.values())
+        assert not tab.all_switch.get_active()
+        tab.all_switch.set_active(True)
+        win.apply_status(win.client.status(), True)
+        assert all(sw.get_active() for sw in tab.switches.values())
+        assert tab.all_switch.get_active()
+        tab.all_switch.set_active(False)
+        win.apply_status(win.client.status(), True)
+        assert not any(sw.get_active() for sw in tab.switches.values())
+        before = len(win.fake_transport.seen)
+        assert not [s for s in win.fake_transport.seen[before:]
+                    if not s.startswith("status")]       # a status never sends a command
+        print("SMOKE_OK map-tab", flush=True)
+
     def _smoke_about_tab(win):
         tab = win.about_tab
         win.apply_status(win.client.status(), True)
@@ -555,6 +596,7 @@ def main(argv=None):
             _smoke_logs_tab(win)
             _smoke_resources_tab(win)
             _smoke_modes_tab(win)
+            _smoke_map_tab(win)
             _smoke_about_tab(win)
         finally:
             print("WINDOW_OK", flush=True)

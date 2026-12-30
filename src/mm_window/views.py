@@ -120,6 +120,26 @@ def auto_command(current, key, on):
     return "auto=off" if not kept else "auto=" + ",".join(kept)
 
 
+HIDE_KEYS = ("scarecrow", "deathrun", "dig", "legend", "sniper", "treasure", "intel",
+             "digencounter", "minefield", "campcleared", "lookout", "encounter")
+
+
+def hide_active(current, key):
+    """True when the service hides this marker type on the map."""
+    return key in current
+
+
+def hide_command(current, key, on):
+    """hide= command toggling one marker type; no type left means hide=off."""
+    names = set(current) | {key} if on else set(current) - {key}
+    return "hide=" + (",".join(sorted(names)) if names else "off")
+
+
+def hide_all_command(keys, on):
+    """hide= command hiding every given marker type, or hide=off. Main missions are never in keys."""
+    return "hide=" + (",".join(sorted(keys)) if on and keys else "off")
+
+
 def mode_command(mode, on):
     """mode=on|off for a simple switch."""
     return f"{mode}={'on' if on else 'off'}"

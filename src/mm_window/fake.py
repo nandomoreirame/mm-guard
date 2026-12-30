@@ -9,7 +9,7 @@ class FakeTransport:
     def __init__(self, state="active"):
         self.state = state
         self.seen = []
-        self.modes = {"god": False, "jump": False, "fury": False, "auto": []}
+        self.modes = {"god": False, "jump": False, "fury": False, "hidden": [], "auto": []}
         self.values = {"health": {"value": 800.0, "max": 1000.0},
                        "nitro": {"value": 3.0, "max": 4.0},
                        "car": {"value": 60.0, "max": 100.0},
@@ -55,6 +55,9 @@ class FakeTransport:
                 self.modes["jump"] = mode in ("on", "1")
             elif name == "fury" and mode in ("on", "off", "1", "0"):
                 self.modes["fury"] = mode in ("on", "1")
+            elif name == "hide":
+                self.modes["hidden"] = [] if mode == "off" else sorted(
+                    value.split(","))
             elif name == "auto":
                 self.modes["auto"] = [] if mode == "off" else sorted(
                     value.split(","))
