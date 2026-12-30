@@ -1,22 +1,23 @@
 # mm-guard
 
-Keep nitro, car, health, water, fuel and ammo topped up in Mad Max (2015) on Linux with Proton.
+Keep boost (nitro), car, health, water, fuel and ammo topped up in Mad Max (2015) on Linux with Proton.
 
-![The mm-guard window: cards for health, water, ammo, car, fuel and nitro, a Fill all button, a Reload button and scrap buttons.](screenshots/resources.png)
+![The mm-guard window: cards for health, water, ammo, car, fuel and boost, a Fill all button, a Reload button and scrap buttons.](screenshots/resources.png)
 
 > **Status: alpha.** It works on the author's machine, against one build of `MadMax.exe`. The service installer is not written yet, so the service is set up by hand (see [Install](#install)).
 
 ## Why
 
-Mad Max's campaign asks you to farm nitro, water, fuel, ammo and scrap again and again. On Linux the usual answer is a generic memory editor (GameConqueror, PINCE, Cheat Engine under Wine), where you hunt every address yourself, or a Windows trainer of unknown origin that you run next to your Steam account. Both cost time, and the first one makes you repeat the search whenever the game changes.
+Mad Max's campaign asks you to farm boost, water, fuel, ammo and scrap again and again. On Linux the usual answer is a generic memory editor (GameConqueror, PINCE, Cheat Engine under Wine), where you hunt every address yourself, or a Windows trainer of unknown origin that you run next to your Steam account. Both cost time, and the first one makes you repeat the search whenever the game changes.
 
 `mm-guard` ships the addresses and the safety checks already worked out for this one game, behind a small window. The cost of that choice: it only works on Mad Max, and only on a tested build of `MadMax.exe`.
 
 ## Features
 
-- Fill health, water, car, fuel, nitro and ammo with one click, or all of them at once.
-- Leave automatic modes on: nitro, car repair, ammo and fuel stay full; god mode, 4x jump and fury are one switch each.
+- Fill health, water, car, fuel, boost and ammo with one click, or all of them at once.
+- Leave automatic modes on: boost, car repair, ammo and fuel stay full; god mode, 4x jump and fury are one switch each.
 - Add scrap in fixed steps (+500, +1K, +5K, +10K).
+- Hide a whole kind of marker on the map (scarecrows, death runs, dig sites, legend, sniper, treasure, intel and dig encounters, minefields, dismantled camps lookout posts and plain encounters) with one switch, and show them again.
 - See what the game holds. Each card shows a percentage, the ammo card shows `n/max` per weapon, and a missing reading says "No reading" instead of a guess.
 - Never write blind: every write checks a marker and a value range first, and a failed check writes nothing.
 - No injection into the game process, and no network access.
@@ -79,8 +80,9 @@ Start the game, load a save, then open **MM-Guard** from your launcher (or run `
 
 - **Resources:** click a card to fill that item, or **Fill all**. **Reload** reads the game again and never writes.
 - **Modes:** god mode, 4x jump and fury, plus the automatic switches. The service starts with every automatic mode off; the window turns each one on.
+- **Map:** one switch per marker type to hide on the map and the minimap (twelve kinds for now). It only hides markers you have already found; turning a switch off shows them again.
 - **Footer:** the status, and a button that opens the service page (start, stop, restart).
-- **Logs** and **About** are the icons at the top right. About shows the version and whether your `MadMax.exe` build is one that was tested.
+- **Logs** and **About** are the icons at the top right. About shows the version, whether your `MadMax.exe` build is one that was tested, and the language of the window.
 
 The same service answers a small command line client, `src/mm-fill`:
 
@@ -88,17 +90,17 @@ The same service answers a small command line client, `src/mm-fill`:
 src/mm-fill                  # fill everything
 src/mm-fill water health     # only water and health
 src/mm-fill scrap=5000       # add 5000 scrap
-src/mm-fill auto=nitro,car   # keep nitro and car full
+src/mm-fill auto=nitro,car   # keep the boost and car full
 src/mm-fill status           # service, game, modes and values as JSON
 ```
 
-`src/mm-fill --help` lists every resource and mode. The service and the CLI speak English; the window has English and Portuguese (it follows your locale).
+`src/mm-fill --help` lists every resource and mode. The service and the CLI speak English; the window has English and Portuguese (it follows your locale until you pick one in About, which restarts the window).
 
 ## Screenshots
 
 | Modes | Service |
 |---|---|
-| ![The Modes page: switches for god mode, jump mode, constant fury and the automatic nitro, car repair, ammo and fuel modes.](screenshots/modes.png) | ![The Service page: service state, game process, readable values and the reinstall button.](screenshots/service.png) |
+| ![The Modes page: switches for god mode, always in fury, the automatic ammo, car repair, fuel and boost modes, and high jump mode.](screenshots/modes.png) | ![The Service page: service state, game process, readable values and the reinstall button.](screenshots/service.png) |
 
 | Logs | About |
 |---|---|
@@ -112,7 +114,7 @@ Three parts, one rule: only the service touches game memory.
 - **Window** (`src/mm_window/`, GTK 4 with libadwaita) and **CLI** (`src/mm-fill`): ask the service for a status or a fill through files in `$XDG_RUNTIME_DIR/mm-guard`. They never read memory.
 - **Backend** (`src/linux_backend.py`): the only code that uses `/proc` and `ptrace`, behind the `MemoryBackend` interface in `src/memory_backend.py`.
 
-Some values (water, fuel, scrap, ammo, health, nitro) are found by scanning for their records, so a Reload can find them without any action in the game. Others are captured when you fill them. Details and the reasoning are in [docs/PRD.md](docs/PRD.md) and [docs/spikes/](docs/spikes/).
+Some values (water, fuel, scrap, ammo, health, boost) are found by scanning for their records, so a Reload can find them without any action in the game. Others are captured when you fill them. Details and the reasoning are in [docs/PRD.md](docs/PRD.md) and [docs/spikes/](docs/spikes/).
 
 ## Development
 
@@ -121,7 +123,7 @@ Tests are plain Python, with no pytest. Each file prints `ok <name>` lines and a
 ```sh
 for f in tests/test_*.py; do python3 "$f"; done
 python3 src/mm-window.py --smoke         # window checks; needs a Wayland or X11 display
-MM_WINDOW_FAKE=1 python3 src/mm-window.py   # the window against a fake service
+tools/dev-preview.sh --page map        # the window from source against the real service (--fake needs no game)
 ```
 
 The tests and the fake window need no game. `tools/dev-install.sh` copies only the three service files to `/usr/local/lib/mm-guard`.
