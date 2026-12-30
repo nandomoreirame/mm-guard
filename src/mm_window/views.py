@@ -143,7 +143,7 @@ def auto_command(current, key, on):
 
 
 HIDE_KEYS = ("scarecrow", "deathrun", "dig", "legend", "sniper", "treasure", "intel",
-             "digencounter", "minefield", "campcleared", "lookout", "encounter")
+             "digencounter", "minefield", "campcleared", "encounter")
 
 
 def hide_active(current, key):

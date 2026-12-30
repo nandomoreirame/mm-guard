@@ -80,7 +80,6 @@ STRINGS = {
     "map_hide_digencounter": "Esconder encontros de escavação",
     "map_hide_minefield": "Esconder campos minados",
     "map_hide_campcleared": "Esconder acampamentos desmantelados",
-    "map_hide_lookout": "Esconder postos de observação",
     "map_hide_encounter": "Esconder encontros",
     "god_hint": "O carro nunca passa de 5% para baixo, e o serviço enche tudo antes de ligar.",
     "harpoon_hint": "Tira a espera entre os tiros do arpão",

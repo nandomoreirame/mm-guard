@@ -17,7 +17,7 @@ Mad Max's campaign asks you to farm boost, water, fuel, ammo and scrap again and
 - Fill health, water, car, fuel, boost and ammo with one click, or all of them at once.
 - Leave automatic modes on: boost, car repair, ammo and fuel stay full; god mode, 4x jump, fury and no harpoon reload are one switch each.
 - Add scrap in fixed steps (+500, +1K, +5K, +10K).
-- Hide a whole kind of marker on the map (scarecrows, death runs, dig sites, legend, sniper, treasure, intel and dig encounters, minefields, dismantled camps lookout posts and plain encounters) with one switch, and show them again.
+- Hide a whole kind of marker on the map (scarecrows, death runs, dig sites, legend, sniper, treasure, intel and dig encounters, minefields, dismantled camps and plain encounters) with one switch, and show them again.
 - See what the game holds. Each card shows a percentage, the ammo card shows `n/max` per weapon, and a missing reading says "No reading" instead of a guess.
 - Never write blind: every write checks a marker and a value range first, and a failed check writes nothing.
 - No injection into the game process, and no network access.
@@ -80,7 +80,7 @@ Start the game, load a save, then open **MM-Guard** from your launcher (or run `
 
 - **Resources:** click a card to fill that item, or **Fill all**. **Reload** reads the game again and never writes.
 - **Modes:** god mode, 4x jump, fury and no harpoon reload, plus the automatic switches. The service starts with every automatic mode off; the window turns each one on.
-- **Map:** one switch per marker type to hide on the map and the minimap (twelve kinds for now). It only hides markers you have already found; turning a switch off shows them again.
+- **Map:** one switch per marker type to hide on the map and the minimap (eleven kinds for now). It only hides markers you have already found; turning a switch off shows them again.
 - **Footer:** the status, and a button that opens the service page (start, stop, restart).
 - **Logs** and **About** are the icons at the top right. About shows the version, whether your `MadMax.exe` build is one that was tested, and the language of the window. The top of the window shows the slot and the time of the save the game is running (the save written last).
 

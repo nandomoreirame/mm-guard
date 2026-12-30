@@ -527,7 +527,7 @@ MAP_CATEGORIES = {                                          # name -> icon types
     "scarecrow": (0x09,), "deathrun": (0x4A, 0x48, 0x4B, 0x4C), "dig": (0x3E,),
     "legend": (0x02,), "sniper": (0x04,), "treasure": (0x05,), "intel": (0x06,),
     "digencounter": (0x07,), "minefield": (0x43,), "campcleared": (0x2F, 0x30, 0x31, 0x3D),
-    "lookout": (0x1A,), "encounter": (0x17,),
+    "encounter": (0x17,),
 }
 def map_types(name):
     """Icon types of a category name, or of a raw probe name like "t1b" (type 0x1b); () when unknown."""

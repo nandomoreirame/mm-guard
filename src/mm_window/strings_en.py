@@ -80,7 +80,6 @@ STRINGS = {
     "map_hide_digencounter": "Hide dig encounters",
     "map_hide_minefield": "Hide minefields",
     "map_hide_campcleared": "Hide dismantled camps",
-    "map_hide_lookout": "Hide lookout posts",
     "map_hide_encounter": "Hide encounters",
     "god_hint": "The car never drops below 5%, and the service tops everything up first.",
     "harpoon_hint": "Removes the wait between harpoon shots",
