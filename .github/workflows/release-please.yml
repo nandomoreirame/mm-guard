@@ -4,6 +4,12 @@ on:
   push:
     branches:
       - main
+  # attach the binary to a release that already exists: gh workflow run release-please.yml -f tag=v0.1.0
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag that gets the binary (for example v0.1.0)
+        required: true
 
 permissions:
   contents: write
@@ -13,6 +19,9 @@ permissions:
 jobs:
   release-please:
     runs-on: ubuntu-latest
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created || steps.release_after_merge.outputs.release_created }}
+      tag_name: ${{ steps.release_after_merge.outputs.tag_name || steps.release.outputs.tag_name }}
     steps:
       - uses: googleapis/release-please-action@v4
         id: release
@@ -62,3 +71,39 @@ jobs:
           git fetch --tags origin
           git branch -f "$BRANCH" "$TAG_NAME"
           git push origin "$BRANCH" --force
+
+  build-binary:
+    needs: release-please
+    if: ${{ needs.release-please.outputs.release_created || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    # Arch Linux, like the author's machine: a window built on Ubuntu bundles older GTK
+    # libraries that fail to start on a rolling distro.
+    container: archlinux:latest
+    permissions:
+      contents: write
+    env:
+      TAG_NAME: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
+    steps:
+      - name: Install the system packages
+        run: |
+          pacman -Syu --noconfirm --needed git github-cli python python-pip python-gobject \
+            gtk4 libadwaita xorg-server-xvfb librsvg binutils tar gzip
+
+      - name: Checkout the release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
+
+      - name: Run the tests
+        run: |
+          for f in tests/test_*.py; do python3 "$f" > /dev/null || { echo "FAIL $f"; exit 1; }; done
+
+      - name: Build the release tarball
+        run: tools/build-release.sh "$TAG_NAME"
+
+      - name: Attach the tarball to the release
+        run: |
+          gh release upload "$TAG_NAME" dist/mm-guard-"$TAG_NAME"-linux-x86_64.tar.gz \
+            dist/mm-guard-"$TAG_NAME"-linux-x86_64.tar.gz.sha256 --clobber
