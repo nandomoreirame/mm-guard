@@ -17,12 +17,18 @@ def _percent(value, maximum):
 
 
 def _ammo_tile(found):
-    """The ammo tile: one count row per weapon (n/max), no bar."""
+    """The ammo tile: one count row per weapon (shells held / most it holds), no bar."""
     found = found or {}
     rows = []
     for weapon in AMMO_ORDER:
         item = found.get(weapon)
-        count = "-" if item is None else f"{item['value']:.0f}/{item['max']:.0f}"
+        if item is None:
+            count = "-"
+        else:
+            # the weapon in hand holds shells outside the bag: add them when the service saw them
+            have = item["value"] + item.get("loaded", 0)
+            top = item["max"] + item.get("cap", 0)
+            count = f"{have:.0f}/{top:.0f}"
         rows.append((i18n.tr("ammo_" + weapon), count))
     return {"key": "ammo", "reading": bool(found), "plain": True,
             "value": None, "max": None, "percent": 0, "bar": 0,

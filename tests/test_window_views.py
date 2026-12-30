@@ -37,6 +37,17 @@ def test_water_and_fuel_read_but_ammo_never_does():
     assert ammo["bar"] == 0
 
 
+def test_ammo_row_adds_the_loaded_count_when_the_weapon_is_known():
+    tiles = views.resource_tiles({"ammo": {
+        "shotgun": {"value": 5, "max": 7, "loaded": 3, "cap": 3},
+        "rifle": {"value": 11, "max": 15},
+        "thunder": {"value": 0, "max": 15, "loaded": 0, "cap": 2}}})
+    rows = dict(by_key(tiles, "ammo")["rows"])
+    assert rows["Shotgun"] == "8/10"          # 3 in the weapon + 5 in the bag, of 3 + 7
+    assert rows["Rifle"] == "11/15"           # never seen in hand: the bag alone
+    assert rows["Thunderpoon"] == "0/17"
+
+
 def test_ammo_tile_shows_three_counts_without_a_bar():
     tiles = views.resource_tiles({"ammo": {
         "rifle": {"value": 7.0, "max": 10.0},
