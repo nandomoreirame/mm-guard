@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.1](https://github.com/nandomoreirame/mm-guard/compare/v0.1.0...v0.1.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* **service:** count the shells in the weapon, not only the bag ([e9e9eed](https://github.com/nandomoreirame/mm-guard/commit/e9e9eed72fa852e24a6968460637c199418dc8f0))
+* **window:** show the shells in the weapon plus the bag in the ammo card ([50ed249](https://github.com/nandomoreirame/mm-guard/commit/50ed249b854082e4ee872128b3012ef3a5cc3283))
+
 ## 0.1.0 (2026-12-30)
 
 
