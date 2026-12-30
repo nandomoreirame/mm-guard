@@ -320,6 +320,8 @@ def apply_locks(mem, once):
                             lk.last_log = time.time()
                             log("nitro: capacity unknown, wait for the nitro to recharge once")
                         continue
+                if lk.name in AMMO_NAMES and not ammo_owned(lk.name, cur):
+                    continue                   # a weapon the player does not have yet
                 if (lk.min_val <= cur or o == lk.mine) and cur < lk.trigger:
                     mem.write(o + lk.off, struct.pack(lk.fmt, float(target) if lk.fmt == "<f" else target))
                     if not once and time.time() - lk.last_log > 5:
@@ -794,6 +796,8 @@ def find_ammo(pid, mem, box=None):
     found = scan_ammo_table(pid, mem, box)
     for lk in (x for x in LOCKS if x.name in AMMO_NAMES):
         if lk.name in found and found[lk.name] not in lk.objs:
+            if lk.name == "shotgun":
+                AMMO_SEEN["names"].clear()                # another table: another game or save
             lk.objs = [found[lk.name]]
 
 def game_build(pid):
@@ -804,6 +808,32 @@ def game_build(pid):
         if BUILD_CACHE[pid] and BUILD_CACHE[pid] not in SUPPORTED_BUILDS:
             log(f"game: build {BUILD_CACHE[pid]} not verified; readings may fail")
     return BUILD_CACHE[pid]
+
+AMMO_SEEN = {"names": set()}      # weapons that held shells since the table was found
+
+def ammo_owned(name, shells):
+    """True for the shotgun, and for a weapon that has held shells since this table was found.
+
+    A new game lists every weapon in the table with zero; filling those would hand the player
+    a weapon they do not have yet. A spent weapon stays owned: it was seen with shells once.
+    """
+    if shells > 0:
+        AMMO_SEEN["names"].add(name)
+    return name == "shotgun" or name in AMMO_SEEN["names"]
+
+def read_ammo(mem, pid):
+    """{weapon: {value, max}} for the ammo locks that read a sane count now."""
+    ammo = {}
+    for lk in (x for x in LOCKS if x.name in AMMO_NAMES):
+        v = status_lock_value(lk, mem, float(AMMO_CEILING))
+        if v is not None:
+            ammo[lk.name] = {"value": int(v["value"]), "max": int(lk.fill)}
+    return ammo
+
+def owned_ammo(ammo):
+    """Keep the weapons the player has (see ammo_owned); a new game starts with the shotgun only."""
+    return {n: a for n, a in ammo.items()
+            if ammo_owned(n, a["value"] + a.get("loaded", 0))}
 
 def status_payload(pid, mem, fresh=False):
     """JSON-serializable status: service, game, modes and live values, read-only."""
@@ -842,12 +872,14 @@ def status_payload(pid, mem, fresh=False):
                     observe_nitro(nitro, v["value"])
                     v["max"] = float(max(1, int(nitro.peak + 1e-6)))
                 values[name] = v
-        ammo = {}
-        for lk in (x for x in LOCKS if x.name in AMMO_NAMES):
-            v = status_lock_value(lk, mem, float(AMMO_CEILING))
-            if v is not None:
-                ammo[lk.name] = {"value": int(v["value"]), "max": int(lk.fill)}
+        ammo = read_ammo(mem, pid)
+        if not ammo and not fresh and time.time() >= AMMO_NEXT[0]:
+            # the table we knew is gone (a new game or another save): look for the live one again
+            AMMO_NEXT[0] = time.time() + 30
+            find_ammo(pid, mem, box)
+            ammo = read_ammo(mem, pid)
         update_ammo_objects(pid, mem, ammo, fresh, box)
+        ammo = owned_ammo(ammo)
         if ammo:
             values["ammo"] = ammo
         try:
@@ -979,7 +1011,7 @@ def serve_fill(pid, mem):
     for lk in locks:
         if lk.multi:
             update_mine(mem, lk)
-        changes, unknown = [], False
+        changes, unknown, not_owned = [], False, False
         for o in list(lk.objs):
             try:
                 before = read_val(mem, lk, o)
@@ -991,6 +1023,9 @@ def serve_fill(pid, mem):
                     continue                  # not what we think it is
                 if lk.scan and not obj_ok(mem, lk, o):
                     continue
+                if lk.name in AMMO_NAMES and not ammo_owned(lk.name, before):
+                    not_owned = True          # the table lists every weapon, owned or not
+                    continue
                 top = nitro_capacity(lk) if lk.name == "nitro" else lk.full
                 if top is None:
                     unknown = True            # the game has not shown the charge capacity yet
@@ -1001,6 +1036,8 @@ def serve_fill(pid, mem):
                 lk.objs.remove(o)
         if unknown and not changes:
             lines.append("nitro: capacity unknown (use the nitro and wait for it to recharge once)")
+        elif not_owned and not changes:
+            lines.append(f"{lk.name}: you do not have this weapon yet, skipped")
         elif not changes:
             lines.append(f"{lk.name}: not found ({lk.hint}), try again")
         for before, top in changes:
@@ -1170,6 +1207,7 @@ def reset_run_state():
     GOD["on"], GOD["synced"], FURY["on"], LIFT["on"] = False, False, False, False
     JUMP.update(on=False, rcx=None, addr=None, next_try=0.0, delay=5.0, cur=None, prev=None)
     MAP["held"].clear()
+    AMMO_SEEN["names"].clear()
     MAP["loaded"] = None
     MAP["next"] = 0.0                        # the hidden types survive, like AUTO: the markers do not
     for lk in LOCKS:

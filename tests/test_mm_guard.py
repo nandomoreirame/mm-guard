@@ -640,8 +640,7 @@ def test_status_running_reports_known_values():
         assert data["values"]["scrap"] == {"value": 51.0, "max": 999999.0}
         assert data["values"]["ammo"] == {
             "rifle": {"value": 7, "max": 15},
-            "shotgun": {"value": 4, "max": 7},
-            "thunder": {"value": 0, "max": 15}}
+            "shotgun": {"value": 4, "max": 7}}     # the Thunderpoon holds nothing: not owned
         assert data["last_result"] == "fury: continuous mode off"
     finally:
         mg.car_addr = real_car_addr
@@ -1255,6 +1254,63 @@ def test_a_restarted_service_still_shows_what_the_old_one_hid():
             assert mg.MAP["held"] == {}
     finally:
         _map_reset()
+
+
+def test_owned_ammo_keeps_the_shotgun_and_weapons_with_shells():
+    mg.AMMO_SEEN["names"].clear()
+    ammo = {"shotgun": {"value": 0, "max": 7}, "rifle": {"value": 0, "max": 15},
+            "thunder": {"value": 0, "max": 15}}
+    assert list(mg.owned_ammo(ammo)) == ["shotgun"]                  # a new game: only the shotgun
+    ammo["rifle"]["value"] = 3
+    ammo["thunder"]["loaded"] = 1
+    assert sorted(mg.owned_ammo(ammo)) == ["rifle", "shotgun", "thunder"]
+    ammo["rifle"]["value"] = 0
+    assert "rifle" in mg.owned_ammo(ammo)                       # spent, but it was owned
+    mg.AMMO_SEEN["names"].clear()
+
+
+def test_a_fill_and_the_auto_mode_skip_a_weapon_the_player_does_not_have():
+    import tempfile
+    mg.AMMO_SEEN["names"].clear()
+    mem = FakeMemory(SparseMem())
+    rifle = next(l for l in mg.LOCKS if l.name == "rifle")
+    shotgun = next(l for l in mg.LOCKS if l.name == "shotgun")
+    mem.put(0x23000, struct.pack("<IH", 0x33F90C70, 0))
+    mem.put(0x24000, struct.pack("<IH", 0xA83A99C8, 0))
+    rifle.objs, shotgun.objs = [0x23000], [0x24000]
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = run_fill(tmp, mem, "rifle shotgun")
+        assert "rifle: you do not have this weapon yet" in out and "shotgun: 0 -> 7" in out, out
+        assert struct.unpack("<H", mem.read(0x23000 + 4, 2))[0] == 0
+        mem.put(0x23000 + 4, struct.pack("<H", 3))           # the rifle is picked up
+        mg.AMMO_SEEN["names"].clear()
+        mem.put(0x23000 + 4, struct.pack("<H", 0))
+        assert not mg.ammo_owned("rifle", 0)
+        assert mg.ammo_owned("rifle", 2) and mg.ammo_owned("rifle", 0)   # seen once: owned
+    finally:
+        rifle.objs, shotgun.objs = [], []
+        mg.AMMO_SEEN["names"].clear()
+
+
+def test_status_looks_for_the_ammo_table_again_when_the_known_one_stopped_reading():
+    mem = FakeMemory(SparseMem())
+    real = (mg.find_ammo, mg.read_ammo, mg.update_ammo_objects, mg.game_build)
+    calls = []
+    answers = iter([{}, {"shotgun": {"value": 1, "max": 7}}])
+    mg.read_ammo = lambda m, p: next(answers)
+    mg.find_ammo = lambda p, m, box=None: calls.append("scan")
+    mg.update_ammo_objects = lambda *a, **k: None
+    mg.AMMO_NEXT[0] = 0.0
+    rifle = next(l for l in mg.LOCKS if l.name == "rifle")
+    rifle.objs = [0x23000]                              # a table address that no longer reads
+    try:
+        got = mg.status_payload(1, mem)["values"].get("ammo")
+        assert calls == ["scan"] and got == {"shotgun": {"value": 1, "max": 7}}, (calls, got)
+    finally:
+        mg.find_ammo, mg.read_ammo, mg.update_ammo_objects, mg.game_build = real
+        rifle.objs = []
+        mg.AMMO_NEXT[0] = 0.0
 
 
 if __name__ == "__main__":
