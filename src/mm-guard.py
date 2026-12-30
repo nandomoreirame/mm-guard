@@ -912,7 +912,7 @@ def status_payload(pid, mem, fresh=False):
                "game": {"running": running, "pid": pid if running else None,
                         "build": build,
                         "supported": build in SUPPORTED_BUILDS if build else None},
-               "modes": {"god": GOD["on"], "jump": JUMP["on"], "fury": FURY["on"],
+               "modes": {"god": GOD["on"], "jump": JUMP["on"], "fury": FURY["on"], "harpoon": HARPOON["on"],
                          "hidden": sorted(MAP["hidden"]),
                          "auto": sorted(AUTO)},
                "values": values}
@@ -1108,6 +1108,20 @@ def serve_fill(pid, mem):
             set_jump(wanted)
             lines.append(f"jump: {'on (4x jump)' if wanted else 'off'}")
         want = [w for w in want if w != "jump"]
+    if "harpoon" in plain:
+        state = opts.get("harpoon", "").lower()
+        wanted = {"on": 1, "1": 1, "off": 0, "0": 0}.get(state)
+        if wanted is None:
+            if state == "":
+                lines.append(f"harpoon: {'on (no reload wait)' if HARPOON['on'] else 'off'} (use harpoon=on or harpoon=off)")
+            else:
+                lines.append("harpoon: use harpoon=on or harpoon=off")
+        elif wanted and game_build(pid) not in SUPPORTED_BUILDS:
+            lines.append("harpoon: this game build is not verified, nothing changed")
+        else:
+            set_harpoon(wanted, mem)
+            lines.append(f"harpoon: {'on (no reload wait)' if wanted else 'off'}")
+        want = [w for w in want if w != "harpoon"]
     if "up" in want or "pos" in want:
         try:
             amount = 0.0
@@ -1141,6 +1155,66 @@ def serve_fill(pid, mem):
     unknown = [n for n in want if n not in EVERY + EXTRA]
     lines += [f"{n}: unknown name (use: {' '.join(EVERY + EXTRA)} all)" for n in unknown]
     write_response(lines)
+
+# Harpoon reload (build 76814792:5628a448 only). The game keeps the harpoon settings in one
+# CStateContainerDataHarpoon object (vtable 0x14127F868); the reload time in seconds is the float
+# at +0x1C4 (5.3 at the start). Writing 0 removes the wait: tested on the explosive harpoon. The
+# value at +0x1C8 (3.7) is not tested and stays alone. Plain reads and writes, no tracing.
+HARPOON_VTABLE, HARPOON_RELOAD, HARPOON_MAXSANE = 0x14127F868, 0x1C4, 60.0
+HARPOON_DEFAULT = 5.3   # the time at the start of the game: given back when the object was already at 0
+HARPOON_LOOK, HARPOON_GAP = 15.0, 1.0   # seconds between heap scans when the object is lost, and between checks
+HARPOON = {"on": False, "obj": None, "orig": None, "next": 0.0}   # orig: the time to give back on "off"
+
+def harpoon_ok(mem, obj):
+    """The reload time of obj, when it is still the harpoon object and the value makes sense."""
+    try:
+        vt, = struct.unpack("<Q", mem.read(obj, 8))
+        t, = struct.unpack("<f", mem.read(obj + HARPOON_RELOAD, 4))
+    except (OSError, struct.error):
+        return None
+    return t if vt == HARPOON_VTABLE and 0.0 <= t <= HARPOON_MAXSANE else None
+
+def set_harpoon(on, mem=None):
+    """Mode on its own. Turning it off gives the original time back to the object we changed."""
+    if not on and HARPOON["on"] and mem is not None and HARPOON["obj"] and HARPOON["orig"] is not None:
+        if harpoon_ok(mem, HARPOON["obj"]) is not None:
+            try:
+                mem.write(HARPOON["obj"] + HARPOON_RELOAD, struct.pack("<f", HARPOON["orig"]))
+            except OSError:
+                pass
+    HARPOON.update(on=bool(on), obj=None, orig=None, next=0.0)
+
+def stop_modes(mem):
+    """Undo what the service changed in the game that no write keeps: a restart must not leave a mode half on."""
+    set_harpoon(False, mem)
+
+def harpoon_step(pid, mem):
+    """Keep the reload time at 0: find the object by its vtable and write again when the game resets it."""
+    now = time.time()
+    if not HARPOON["on"] or now < HARPOON["next"]:
+        return
+    obj = HARPOON["obj"]
+    if obj is not None and harpoon_ok(mem, obj) is None:
+        obj = HARPOON["obj"] = None                       # the game made a new one (save loaded)
+    if obj is None:
+        needle = struct.pack("<Q", HARPOON_VTABLE)
+        for addr in find_words(pid, mem, [needle], 8)[needle]:
+            if harpoon_ok(mem, addr) is not None:
+                obj, HARPOON["obj"], HARPOON["orig"] = addr, addr, None
+                break
+        if obj is None:
+            HARPOON["next"] = now + HARPOON_LOOK
+            return
+    t = harpoon_ok(mem, obj)
+    if t == 0.0 and HARPOON["orig"] is None:
+        HARPOON["orig"] = HARPOON_DEFAULT                 # found at 0: nothing to learn, "off" gives the default back
+    if t is not None and t > 0.0:
+        HARPOON["orig"] = t                               # the game's own time, or one an upgrade set
+        try:
+            mem.write(obj + HARPOON_RELOAD, struct.pack("<f", 0.0))
+        except OSError:
+            HARPOON["obj"] = None
+    HARPOON["next"] = now + HARPOON_GAP
 
 FURY = {"on": False, "next": 0.0}     # set by mm-fill fury=on: keep the bar full until fury=off
 FURY_GAP, FURY_WINDOW = 2.0, 0.25     # the address has no fingerprint: re-confirm it this often
@@ -1206,6 +1280,7 @@ def reset_run_state():
     """Clear per-run capture state; AUTO survives because it is user configuration."""
     GOD["on"], GOD["synced"], FURY["on"], LIFT["on"] = False, False, False, False
     JUMP.update(on=False, rcx=None, addr=None, next_try=0.0, delay=5.0, cur=None, prev=None)
+    HARPOON.update(on=False, obj=None, orig=None, next=0.0)
     MAP["held"].clear()
     AMMO_SEEN["names"].clear()
     MAP["loaded"] = None
@@ -1269,6 +1344,7 @@ def guard(pid, once):
             if not once:
                 serve_fill(pid, mem)
                 map_step(pid, mem)
+                harpoon_step(pid, mem)
             apply_locks(mem, once)
             if once:
                 return
@@ -1284,7 +1360,10 @@ def guard(pid, once):
                     break
                 time.sleep(min(0.005, left))
     finally:
-        mem.close()
+        try:
+            stop_modes(mem)
+        finally:
+            mem.close()
 
 def main():
     global BACKEND

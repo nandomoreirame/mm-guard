@@ -1,4 +1,4 @@
-"""Modes tab: seven switches reflecting the service, plus the Rise row under the last one."""
+"""Modes tab: eight switches reflecting the service, plus the Rise row under the last one."""
 
 import gi
 
@@ -9,11 +9,13 @@ from mm_window import i18n, views
 
 SWITCHES = (("god", "mode_god"), ("fury", "mode_fury"), ("ammo", "mode_auto_ammo"),
             ("car", "mode_auto_car"), ("fuel", "mode_auto_fuel"),
-            ("nitro", "mode_auto_nitro"), ("jump", "mode_jump"))
+            ("nitro", "mode_auto_nitro"), ("harpoon", "mode_harpoon"),
+            ("jump", "mode_jump"))
 HINTS = {"fury": "fury_hint", "nitro": "auto_nitro_hint", "car": "auto_car_hint",
-         "ammo": "auto_ammo_hint", "fuel": "auto_fuel_hint"}
+         "ammo": "auto_ammo_hint", "fuel": "auto_fuel_hint",
+         "harpoon": "harpoon_hint"}
 AUTO_KEYS = ("nitro", "car", "ammo", "fuel")
-PLAIN_KEYS = ("god", "jump", "fury")
+PLAIN_KEYS = ("god", "jump", "fury", "harpoon")
 
 
 class ModesTab(Gtk.Box):

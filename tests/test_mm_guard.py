@@ -630,7 +630,7 @@ def test_status_running_reports_known_values():
             data = json.loads(run_fill(tmp, mem, "status"))
         assert data["service"] == "active"
         assert data["game"]["running"] is True and data["game"]["pid"] == 1
-        assert data["modes"] == {"god": False, "jump": True, "fury": False, "hidden": [], "auto": ["car", "nitro"]}
+        assert data["modes"] == {"god": False, "jump": True, "fury": False, "harpoon": False, "hidden": [], "auto": ["car", "nitro"]}
         assert data["values"]["health"] == {"value": 800.0, "max": 1000.0}
         assert abs(data["values"]["nitro"]["value"] - 1.2) < 1e-6
         assert data["values"]["nitro"]["max"] == 1.0    # 1.2 charges seen so far: one whole charge
@@ -1314,6 +1314,136 @@ def test_status_looks_for_the_ammo_table_again_when_the_known_one_stopped_readin
         mg.find_ammo, mg.read_ammo, mg.update_ammo_objects, mg.game_build = real
         rifle.objs = []
         mg.AMMO_NEXT[0] = 0.0
+
+
+HARP_VT, HARP_OFF = 0x14127F868, 0x1C4
+
+
+def _harpoon_world(reload_time=5.3, at=0x80000100):
+    """Fake heap with one harpoon data object (vtable, then the reload time in seconds)."""
+    mem = FakeMemory(SparseMem())
+    base = 0x80000000
+    mem.put(base, bytes(0x4000))
+    mem.put(at, struct.pack("<Q", HARP_VT))
+    mem.put(at + HARP_OFF, struct.pack("<f", reload_time))
+    mg.BACKEND = FakeBackend(FakeMemory(SparseMem()))
+    mg.BACKEND.regions_list = [(base, base + 0x4000, "rw-p")]
+    return mem, at
+
+
+def _reload(mem, at):
+    return struct.unpack("<f", mem.read(at + HARP_OFF, 4))[0]
+
+
+def _harpoon_reset():
+    mg.HARPOON.update(on=False, obj=None, orig=None, next=0.0)
+
+
+def test_harpoon_mode_zeroes_the_reload_time_and_off_gives_it_back():
+    mem, at = _harpoon_world(5.3)
+    _harpoon_reset()
+    try:
+        mg.set_harpoon(True)
+        mg.harpoon_step(1, mem)
+        assert _reload(mem, at) == 0.0 and mg.HARPOON["orig"] == struct.unpack("<f", struct.pack("<f", 5.3))[0]
+        mg.set_harpoon(False, mem)
+        assert abs(_reload(mem, at) - 5.3) < 1e-6 and not mg.HARPOON["on"]
+    finally:
+        _harpoon_reset()
+
+
+def test_harpoon_mode_zeroes_again_when_the_game_rewrites_the_time():
+    mem, at = _harpoon_world(5.3)
+    _harpoon_reset()
+    try:
+        mg.set_harpoon(True)
+        mg.harpoon_step(1, mem)
+        mem.write(at + HARP_OFF, struct.pack("<f", 4.0))        # an upgrade changed the base time
+        mg.HARPOON["next"] = 0.0
+        mg.harpoon_step(1, mem)
+        assert _reload(mem, at) == 0.0 and mg.HARPOON["orig"] == 4.0
+        mg.set_harpoon(False, mem)
+        assert _reload(mem, at) == 4.0
+    finally:
+        _harpoon_reset()
+
+
+def test_harpoon_mode_follows_the_object_when_the_game_recreates_it():
+    mem, at = _harpoon_world(5.3)
+    _harpoon_reset()
+    try:
+        mg.set_harpoon(True)
+        mg.harpoon_step(1, mem)
+        mem.put(at, bytes(8))                                    # the old object is gone
+        new = 0x80001000
+        mem.put(new, struct.pack("<Q", HARP_VT))
+        mem.put(new + HARP_OFF, struct.pack("<f", 5.3))
+        mg.HARPOON["next"] = 0.0
+        mg.harpoon_step(1, mem)
+        assert _reload(mem, new) == 0.0 and mg.HARPOON["obj"] == new
+        mg.set_harpoon(False, mem)
+        assert _reload(mem, at) == 0.0                           # the dead object is left alone
+        assert abs(_reload(mem, new) - 5.3) < 1e-6
+    finally:
+        _harpoon_reset()
+
+
+def test_harpoon_mode_gives_back_the_default_time_when_it_found_the_time_already_zero():
+    mem, at = _harpoon_world(0.0)                  # zeroed by hand before the mode was turned on
+    _harpoon_reset()
+    try:
+        mg.set_harpoon(True)
+        mg.harpoon_step(1, mem)
+        assert _reload(mem, at) == 0.0 and abs(mg.HARPOON["orig"] - 5.3) < 1e-6
+        mg.set_harpoon(False, mem)
+        assert abs(_reload(mem, at) - 5.3) < 1e-6
+    finally:
+        _harpoon_reset()
+
+
+def test_stopping_the_service_gives_the_harpoon_time_back():
+    mem, at = _harpoon_world(5.3)
+    _harpoon_reset()
+    try:
+        mg.set_harpoon(True)
+        mg.harpoon_step(1, mem)
+        assert _reload(mem, at) == 0.0
+        mg.stop_modes(mem)                           # the service stops or restarts
+        assert abs(_reload(mem, at) - 5.3) < 1e-6 and not mg.HARPOON["on"]
+    finally:
+        _harpoon_reset()
+
+
+def test_harpoon_mode_ignores_an_object_with_an_absurd_time():
+    mem, at = _harpoon_world(7e31)
+    _harpoon_reset()
+    try:
+        mg.set_harpoon(True)
+        mg.harpoon_step(1, mem)
+        assert mg.HARPOON["obj"] is None and mg.HARPOON["orig"] is None
+        assert struct.unpack("<f", mem.read(at + HARP_OFF, 4))[0] == struct.unpack("<f", struct.pack("<f", 7e31))[0]
+    finally:
+        _harpoon_reset()
+
+
+def test_harpoon_command_turns_the_mode_on_and_off_and_shows_it_in_status():
+    import tempfile
+    mem, at = _harpoon_world(5.3)
+    _harpoon_reset()
+    real_build = mg.game_build
+    mg.game_build = lambda pid: next(iter(mg.SUPPORTED_BUILDS))
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            assert "harpoon: on" in run_fill(tmp, mem, "harpoon=on")
+            assert mg.status_payload(1, mem)["modes"]["harpoon"] is True
+            assert "harpoon: off" in run_fill(tmp, mem, "harpoon=off")
+            assert mg.status_payload(1, mem)["modes"]["harpoon"] is False
+            assert "use harpoon=on" in run_fill(tmp, mem, "harpoon=maybe")
+            mg.game_build = lambda pid: "1:00000001"
+            assert "not verified" in run_fill(tmp, mem, "harpoon=on") and not mg.HARPOON["on"]
+    finally:
+        mg.game_build = real_build
+        _harpoon_reset()
 
 
 if __name__ == "__main__":

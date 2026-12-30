@@ -16,7 +16,7 @@ class Status:
         self.game_running = game_running
         self.pid = pid
         self.modes = modes if modes is not None else {
-            "god": False, "jump": False, "fury": False, "hidden": [], "auto": []}
+            "god": False, "jump": False, "fury": False, "harpoon": False, "hidden": [], "auto": []}
         self.values = values if values is not None else {}
         self.last_result = last_result
 

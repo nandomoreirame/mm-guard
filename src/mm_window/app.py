@@ -654,7 +654,7 @@ def main(argv=None):
         tab = win.modes_tab
         win.apply_status(win.client.status(), True)
         seen = [s for s in win.fake_transport.seen if not s.startswith("status")]
-        for key in ("god", "jump", "fury"):
+        for key in ("god", "jump", "fury", "harpoon"):
             tab.switches[key].set_active(True)
         tab.switches["nitro"].set_active(True)
         win.apply_status(win.client.status(), True)
@@ -665,7 +665,7 @@ def main(argv=None):
         tab.switches["fuel"].set_active(True)
         cmds = [s for s in win.fake_transport.seen
                 if not s.startswith("status")][len(seen):]
-        assert cmds == ["god=on", "jump=on", "fury=on", "auto=nitro",
+        assert cmds == ["god=on", "jump=on", "fury=on", "harpoon=on", "auto=nitro",
                         "auto=car,nitro",
                         "auto=car,nitro,rifle,shotgun,thunder",
                         "auto=car,fuel,nitro,rifle,shotgun,thunder"], cmds

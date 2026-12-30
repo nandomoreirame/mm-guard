@@ -42,6 +42,8 @@ Outside "all" (they take a value):
             It may make enemies invulnerable too: test it and turn it off if so
   jump=on   turns on the 4x higher jump (on foot only). jump=off turns it off; with
             no value it shows the state
+  harpoon=on removes the wait between harpoon shots (the reload time becomes 0). harpoon=off
+            gives the game's own time back; with no value it shows the state
   auto=a,b  keeps those resources full on its own (e.g. auto=nitro,car).
             auto=off turns it off
   hide=a,b  hides every revealed map marker of those types (scarecrow, deathrun, dig, legend, sniper, treasure, intel, digencounter, minefield, campcleared, lookout, encounter), now and
