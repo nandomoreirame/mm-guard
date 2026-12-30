@@ -77,10 +77,10 @@ LOCKS = [
     Lock("water", "F3 0F 10 41 0C 48 8B", "rcx", 0xC, 900.0, {8: 8},
          trigger=100.0, cond=("rdi", 0x48), full=1000.0, hint="get out of the car and look at the canteen",
          scan=True, scan_fp={0: 0xC5326494, 8: 8}),
-    # nitro: object with marker 0x8D5613DD at +0x38; float charge, max about 4; the automatic mode waits until
-    # no whole charge is left (below 1.0), then completes it to the capacity the game showed
+    # nitro: object with marker 0x8D5613DD at +0x38; float charge, max about 4; the automatic mode keeps it
+    # at the capacity the game showed (any shortfall is refilled at once)
     Lock("nitro", "0F 29 74 24 20 48 8B 3B", "rcx", 0x0, 4.0, {0x38: 0x8D5613DD},
-         trigger=1.0, multi=True, min_val=0.01, scan=True, hint="get in a vehicle with nitro"),
+         trigger=4.0, multi=True, min_val=0.01, scan=True, hint="get in a vehicle with nitro"),
     # rifle ammo: entry {id 0x33F90C70, u16 count} in the 8-byte ammo table (same
     # instruction as the Thunderpoon). Refill target 99.
     Lock("rifle", "C3 0F B7 40 04 C3", "rax", 0x4, 99, {0: 0x33F90C70},
@@ -312,18 +312,19 @@ def apply_locks(mem, once):
                 if lk.maxsane is not None and not 0 <= cur <= lk.maxsane:
                     lk.objs.remove(o)
                     continue
-                target = lk.fill
+                target, trigger = lk.fill, lk.trigger
                 if lk.name == "nitro":
                     # the game does not show the charge capacity: refill only to the
                     # highest charge it reached by itself, never to a fixed 4
                     observe_nitro(lk, cur)
                     target = nitro_capacity(lk)
-                    if target is None:
+                    if target is not None:
+                        trigger = target       # always full: any shortfall is refilled at once
+                    else:
                         if time.time() - lk.last_log > 30:
                             lk.last_log = time.time()
                             log("nitro: capacity unknown, wait for the nitro to recharge once")
                         continue
-                trigger = lk.trigger
                 if lk.name in AMMO_NAMES:
                     if not ammo_owned(lk.name, cur):
                         continue               # a weapon the player does not have yet
@@ -1465,7 +1466,7 @@ def guard(pid, once):
                 return
             if BACKEND.find_pid() != pid:
                 return
-            interval = (0.05 if GOD["on"] or LIFT["on"] or JUMP["on"] or HARPOON["scan"] else
+            interval = (0.05 if GOD["on"] or LIFT["on"] or JUMP["on"] or HARPOON["scan"] or "nitro" in AUTO else
                         0.1 if FURY["on"] else 0.2)
             end = time.time() + interval
             while True:                       # a jump lasts a fraction of a second: look often

@@ -53,7 +53,7 @@ def test_sane():
 
 def test_only_real_objects_are_written():
     lk, mem = nitro(), FakeMemory(FakeMem())
-    mem.put(0x100, 0.5)                  # player at the refill point (no whole charge left)
+    mem.put(0x100, 0.5)                  # player below the capacity
     mem.put(0x200, 0.0)                  # stale memory with the marker...
     struct.pack_into("<I", mem.buf, 0x200, 3)   # ...holding the integer 3
     mem.put(0x300, 0.0)                  # idle vehicle of someone else
@@ -67,26 +67,15 @@ def test_only_real_objects_are_written():
     assert 0x200 not in lk.objs and 0x400 not in lk.objs
 
 
-def test_trigger_leaves_charges_above_one_alone():
+def test_automatic_boost_keeps_the_charges_always_full():
     lk, mem = nitro(), FakeMemory(FakeMem())
-    mem.put(0x100, 3.0)
-    lk.objs = [0x100]
-    mg.apply_locks(mem, True)
-    assert mem.get(0x100) == 3.0
-
-
-def test_automatic_boost_refills_only_when_no_whole_charge_is_left():
-    lk, mem = nitro(), FakeMemory(FakeMem())
-    mem.put(0x100, 3.0)
+    mem.put(0x100, 4.0)
     lk.objs = [0x100]
     mg.apply_locks(mem, True)            # learns the player's object
-    for charges in (2.0, 1.5, 1.0):
+    for charges in (3.0, 2.0, 1.5, 0.6, 0.0):
         mem.put(0x100, charges)
         mg.apply_locks(mem, True)
-        assert mem.get(0x100) == charges, charges      # still a whole charge: left alone
-    mem.put(0x100, 0.6)                  # recharging from empty: no whole charge
-    mg.apply_locks(mem, True)
-    assert mem.get(0x100) == 4.0
+        assert mem.get(0x100) == 4.0, charges
 
 
 def test_mine_is_refilled_at_zero_but_never_garbage():

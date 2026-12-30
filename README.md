@@ -15,7 +15,7 @@ Mad Max's campaign asks you to farm boost, water, fuel, ammo and scrap again and
 ## Features
 
 - Fill health, water, car, fuel, boost and ammo with one click, or all of them at once.
-- Leave automatic modes on: the boost refills when it runs out; car repair and health recover slowly, ammo and fuel stay topped up; god mode, 4x jump, fury and the fast harpoon reload are one switch each.
+- Leave automatic modes on: the boost stays full, refilled at once; car repair and health recover slowly, ammo and fuel stay topped up; god mode, 4x jump, fury and the fast harpoon reload are one switch each.
 - Add scrap in fixed steps (+500, +1K, +5K, +10K).
 - Hide a whole kind of marker on the map (scarecrows, death runs, dig sites, legend, sniper, treasure, intel and dig encounters, minefields, dismantled camps and plain encounters) with one switch, and show them again.
 - See what the game holds. Each card shows a percentage, the ammo card shows the count per weapon, and a missing reading says "No reading" instead of a guess.
@@ -90,7 +90,7 @@ The same service answers a small command line client, `src/mm-fill`:
 src/mm-fill                  # fill everything
 src/mm-fill water health     # only water and health
 src/mm-fill scrap=5000       # add 5000 scrap
-src/mm-fill auto=nitro,car   # refill the boost when it runs out, keep the car repaired
+src/mm-fill auto=nitro,car   # keep the boost full, keep the car repaired
 src/mm-fill status           # service, game, modes and values as JSON
 ```
 
