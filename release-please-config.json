@@ -4,7 +4,9 @@
     ".": {
       "release-type": "simple",
       "package-name": "mm-guard",
-      "changelog-path": "CHANGELOG.md"
+      "changelog-path": "CHANGELOG.md",
+      "bump-minor-pre-major": true,
+      "include-v-in-tag": true
     }
   }
 }
