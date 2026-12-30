@@ -639,8 +639,8 @@ def test_status_running_reports_known_values():
         assert data["values"]["fuel"] == {"value": 22.0, "max": 44.0}
         assert data["values"]["scrap"] == {"value": 51.0, "max": 999999.0}
         assert data["values"]["ammo"] == {
-            "rifle": {"value": 7, "max": 15},
-            "shotgun": {"value": 4, "max": 7}}     # the Thunderpoon holds nothing: not owned
+            "rifle": {"value": 7, "max": 99},
+            "shotgun": {"value": 4, "max": 99}}    # the Thunderpoon holds nothing: not owned
         assert data["last_result"] == "fury: continuous mode off"
     finally:
         mg.car_addr = real_car_addr
@@ -650,21 +650,21 @@ def test_status_running_reports_known_values():
         mg.SCRAP.objs = []
 
 
-def test_ammo_capacity_is_the_top_belt_level():
-    # ammo belt levels 1..5 hold shotgun 3/4/5/6/7, rifle 5/7/10/12/15, thunderpoon 5/7/10/12/15
-    assert mg.AMMO_MAX == {"shotgun": 7, "rifle": 15, "thunder": 15}
+def test_ammo_target_is_99_for_every_weapon():
+    # the game does not clamp the bag: 99 was written and kept (the belt tops out at 7/15/15)
+    assert mg.AMMO_MAX == {"shotgun": 99, "rifle": 99, "thunder": 99}
     for lk in mg.LOCKS:
         if lk.name in mg.AMMO_MAX:
             assert lk.fill == lk.full == lk.trigger == mg.AMMO_MAX[lk.name]
     mem = FakeMemory(SparseMem())
     rifle = next(l for l in mg.LOCKS if l.name == "rifle")
     obj = 0x23000
-    mem.put(obj, struct.pack("<IH", 0x33F90C70, 17))      # above the top level: shown, not adopted
+    mem.put(obj, struct.pack("<IH", 0x33F90C70, 150))     # above the target: shown, not adopted
     rifle.objs = [obj]
     try:
         got = mg.status_payload(1, mem)["values"]["ammo"]["rifle"]
-        assert got == {"value": 17, "max": 15}
-        assert rifle.fill == 15
+        assert got == {"value": 150, "max": 99}
+        assert rifle.fill == 99
     finally:
         rifle.objs = []
 
@@ -1018,7 +1018,7 @@ def test_ammo_table_is_found_by_its_neighbours_and_read_without_tracing():
         got = mg.status_payload(1, mem, fresh=True)["values"]["ammo"]
         assert got["rifle"]["value"] == 9 and got["shotgun"]["value"] == 3
         assert got["thunder"]["value"] == 7
-        assert got["rifle"]["max"] == 15 and got["thunder"]["max"] == 15
+        assert got["rifle"]["max"] == 99 and got["thunder"]["max"] == 99
     finally:
         for lk in locks.values():
             lk.objs, lk.next_look = [], 0.0
@@ -1281,7 +1281,7 @@ def test_a_fill_and_the_auto_mode_skip_a_weapon_the_player_does_not_have():
     try:
         with tempfile.TemporaryDirectory() as tmp:
             out = run_fill(tmp, mem, "rifle shotgun")
-        assert "shotgun: 0 -> 7" in out and "rifle" not in out, out   # skipped without a word
+        assert "shotgun: 0 -> 99" in out and "rifle" not in out, out   # skipped without a word
         with tempfile.TemporaryDirectory() as tmp2:
             alone = run_fill(tmp2, mem, "rifle")
         assert "rifle: you do not have this weapon yet" in alone, alone

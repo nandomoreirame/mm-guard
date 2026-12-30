@@ -78,8 +78,8 @@ LOCKS = [
     Lock("nitro", "0F 29 74 24 20 48 8B 3B", "rcx", 0x0, 4.0, {0x38: 0x8D5613DD},
          trigger=1.5, multi=True, min_val=0.01, scan=True, hint="get in a vehicle with nitro"),
     # rifle ammo: entry {id 0x33F90C70, u16 count} in the 8-byte ammo table (same
-    # instruction as the Thunderpoon). Kept at the top belt capacity (15).
-    Lock("rifle", "C3 0F B7 40 04 C3", "rax", 0x4, 15, {0: 0x33F90C70},
+    # instruction as the Thunderpoon). Refill target 99.
+    Lock("rifle", "C3 0F B7 40 04 C3", "rax", 0x4, 99, {0: 0x33F90C70},
          fmt="<H", skip=1, hint="open the weapons inventory"),
     # Max health: mov eax,[rcx+1C]; 0..1000. In godmode: below 5% (50) back at 90%. min_val 1 leaves
     # death alone; vtable 0x141289298 at +0 identifies the object.
@@ -87,15 +87,13 @@ LOCKS = [
          trigger=50.0, min_val=1.0, full=1000.0, scan=True, maxsane=2000.0,
          hint="try again in a few seconds"),
     # shotgun: same table and instruction; id 0xA83A99C8 (seen in the ammo spike dump).
-    # Bag capacity comes from the ammo belt, levels 1..5: shotgun 3/4/5/6/7, rifle and thunderpoon
-    # 5/7/10/12/15 (read off the game's belt screens). The level is not readable, so the refill
-    # target is the top level (7, 15, 15). The game does not clamp what we write (the HUD
-    # showed 20), so this is a target, not a limit the game enforces.
-    Lock("shotgun", "C3 0F B7 40 04 C3", "rax", 0x4, 7, {0: 0xA83A99C8},
+    # Refill target is 99 for every weapon. The belt tops out at 7/15/15 (levels 1..5), but the
+    # game does not clamp what we write: 99 was written and kept, and it counts down as it is used.
+    Lock("shotgun", "C3 0F B7 40 04 C3", "rax", 0x4, 99, {0: 0xA83A99C8},
          fmt="<H", skip=1, hint="open the weapons inventory"),
     # Thunderpoon: entry {id 0xDE7296A9, u16 count} in the 8-byte ammo table; rax at
-    # movzx eax,[rax+4] (the AOB starts one byte before it). Kept at the top belt capacity (15).
-    Lock("thunder", "C3 0F B7 40 04 C3", "rax", 0x4, 15, {0: 0xDE7296A9},
+    # movzx eax,[rax+4] (the AOB starts one byte before it). Refill target 99.
+    Lock("thunder", "C3 0F B7 40 04 C3", "rax", 0x4, 99, {0: 0xDE7296A9},
          fmt="<H", skip=1, hint="open the weapons inventory"),
     # Fury: movss xmm1,[rax+rbx] when r12 == 0x5F; the float is at rbx+eax, 0..750 (the
     # table's "max" is 750). Captured fresh at every request (the record has no fingerprint).
@@ -492,8 +490,8 @@ CAR_FULL = 100.0
 SUPPORTED_BUILDS = {"76814792:5628a448"}
 AMMO_NEXT = [0.0]   # status: next time it may scan for the ammo table
 BUILD_CACHE = {}   # pid -> build id, so status does not reopen the exe every second
-AMMO_MAX = {"shotgun": 7, "rifle": 15, "thunder": 15}   # bag capacity at the top ammo belt level (5)
-AMMO_CEILING = 40   # no bag holds more than this; anything above is stale memory
+AMMO_MAX = {"shotgun": 99, "rifle": 99, "thunder": 99}   # refill target; the game does not clamp the bag
+AMMO_CEILING = 999   # no bag holds more than this; anything above is stale memory
 AMMO_NAMES = ("rifle", "shotgun", "thunder")   # shown together as "ammo" in status
 LAST_RESULT = None   # text of the last fill response; status reports it and never sets it
 
