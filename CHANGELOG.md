@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.2.0](https://github.com/nandomoreirame/mm-guard/compare/v0.1.1...v0.2.0) (2026-12-30)
+
+
+### Features
+
+* **service:** hide map markers by type ([a6d201b](https://github.com/nandomoreirame/mm-guard/commit/a6d201b73b89df4f861088846629d5955dc9ce70))
+* **window:** add a Map tab to hide markers on the game map ([fac8a6f](https://github.com/nandomoreirame/mm-guard/commit/fac8a6fa55bd5dc02c307eb4c2e258c800474d01))
+* **window:** choose the window language in the About page ([3545383](https://github.com/nandomoreirame/mm-guard/commit/3545383b6e5dfb47a5112d0f7179bb0f4c7dc4fb))
+* **window:** describe every mode, reorder the Modes tab and rename nitro to boost ([08f5843](https://github.com/nandomoreirame/mm-guard/commit/08f5843626f059386edca7839bb077cd61a7be50))
+
 ## [0.1.1](https://github.com/nandomoreirame/mm-guard/compare/v0.1.0...v0.1.1) (2026-12-30)
 
 
