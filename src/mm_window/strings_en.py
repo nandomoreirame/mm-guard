@@ -35,6 +35,8 @@ STRINGS = {
     "service_values": "Values",
     "no_reading": "No reading",
     "tile_locked": "Locked",
+    "save_info": "Slot {slot} · saved {when}",
+    "save_when_format": "%Y-%m-%d %H:%M",
     "service_install": "Installation",
     "service_install_warning": "Asks for the system password",
     "service_reinstall": "Reinstall",

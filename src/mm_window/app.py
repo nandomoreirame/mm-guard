@@ -1,6 +1,7 @@
 """GTK4 window shell: title band, tab buttons plus stack, footer."""
 
 import os
+import struct
 import sys
 import tempfile
 import time
@@ -12,7 +13,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
 from mm_window import client as client_mod
-from mm_window import about, cursor, fake, fonts, i18n, settings, theme
+from mm_window import about, cursor, fake, fonts, i18n, saves, settings, theme
 from mm_window import views
 from mm_window.about_tab import AboutTab
 from mm_window.logs_tab import LogsTab
@@ -60,6 +61,14 @@ class Window(Adw.ApplicationWindow):
         title.set_hexpand(True)
         title.add_css_class("mmw-title")
         titlebar.append(title)
+        # the save the game is running: slot and the time it was saved, next to the icons
+        self.save_label = Gtk.Label(label="", xalign=1)
+        self.save_label.set_valign(Gtk.Align.CENTER)
+        self.save_label.set_margin_end(6)
+        self.save_label.add_css_class("mmw-mode-desc")
+        self.save_label.set_visible(False)
+        self._save_seen = None
+        titlebar.append(self.save_label)
         icon_tabs = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         icon_tabs.set_valign(Gtk.Align.CENTER)
         titlebar.append(icon_tabs)
@@ -222,9 +231,25 @@ class Window(Adw.ApplicationWindow):
             self.logs_tab.stop()
         return False
 
+    def _update_save_label(self):
+        """Show the slot and save time of the save the game runs (the newest file)."""
+        info = saves.current_save(saves.save_dirs())
+        key = None if info is None else (info["path"], info["mtime"])
+        if key == self._save_seen:
+            return
+        self._save_seen = key
+        if info is None:
+            self.save_label.set_visible(False)
+            return
+        when = info["saved"].strftime(i18n.tr("save_when_format"))
+        self.save_label.set_label(
+            i18n.tr("save_info", slot=info["slot"], when=when).upper())
+        self.save_label.set_visible(True)
+
     def apply_status(self, status, unit_active=True):
         """Header dot plus text and every tab from one status."""
         self._last_status = status
+        self._update_save_label()
         if status.state == "active":
             key = ("status_active_game" if status.game_running
                    else "status_game_closed")
@@ -426,6 +451,18 @@ def _smoke_service_tab(win):
     print("SMOKE_OK service-tab", flush=True)
 
 
+def _smoke_save(folder):
+    """A synthetic save header (slot 3, 2026-12-30 01:24) for the smoke run."""
+    os.makedirs(folder)
+    plain = bytearray(0x100)
+    struct.pack_into("<I", plain, 0x04, saves.MAGIC)
+    plain[0x48] = 3
+    struct.pack_into("<HBBBB", plain, 0x4C, 2026, 12, 30, 1, 24)
+    data = bytes(b ^ saves.KEY[i % len(saves.KEY)] for i, b in enumerate(plain))
+    with open(os.path.join(folder, "GameSave03.sav"), "wb") as fh:
+        fh.write(data)
+
+
 def relaunch():
     """Start this program again in the same process, so a new language shows everywhere."""
     argv = list(sys.argv[1:]) if getattr(sys, "frozen", False) else list(sys.argv)
@@ -438,8 +475,10 @@ def main(argv=None):
     smoke = "--smoke" in args
     use_fake = smoke or os.environ.get("MM_WINDOW_FAKE") == "1"
     if smoke:
-        os.environ["MM_WINDOW_CONFIG"] = os.path.join(
-            tempfile.mkdtemp(prefix="mmw-smoke-"), "window.json")
+        sandbox = tempfile.mkdtemp(prefix="mmw-smoke-")
+        os.environ["MM_WINDOW_CONFIG"] = os.path.join(sandbox, "window.json")
+        os.environ["MM_WINDOW_SAVES"] = os.path.join(sandbox, "saves")
+        _smoke_save(os.environ["MM_WINDOW_SAVES"])
     i18n.set_language("en" if smoke else settings.resolve_language(
         os.environ, settings.config_path()))
     fonts.register_fonts(os.path.join(assets_dir(), "fonts"))
@@ -585,6 +624,8 @@ def main(argv=None):
     def _smoke_about_tab(win):
         tab = win.about_tab
         win.apply_status(win.client.status(), True)
+        assert win.save_label.get_visible()
+        assert win.save_label.get_label() == "SLOT 3 · SAVED 2026-12-30 01:24", win.save_label.get_label()
         want = about.read_version(os.path.dirname(assets_dir()))
         assert tab.version_label.get_label() == want != about.UNKNOWN, want
         assert tab.build_label.get_label() == "76814792:5628a448"
