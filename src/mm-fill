@@ -44,6 +44,9 @@ Outside "all" (they take a value):
             no value it shows the state
   auto=a,b  keeps those resources full on its own (e.g. auto=nitro,car).
             auto=off turns it off
+  hide=a,b  hides every revealed map marker of those types (scarecrow, deathrun, dig, legend, sniper, treasure, intel, digencounter, minefield, campcleared, lookout, encounter), now and
+            as the game reveals more. hide=off shows them again; markers you never found
+            stay hidden. Only for the game build the service verified
   status    shows the service, game, modes and values as JSON
   --json    with status, prints the raw answer (without --json the output is the same)
 

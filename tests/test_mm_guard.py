@@ -630,7 +630,7 @@ def test_status_running_reports_known_values():
             data = json.loads(run_fill(tmp, mem, "status"))
         assert data["service"] == "active"
         assert data["game"]["running"] is True and data["game"]["pid"] == 1
-        assert data["modes"] == {"god": False, "jump": True, "fury": False, "auto": ["car", "nitro"]}
+        assert data["modes"] == {"god": False, "jump": True, "fury": False, "hidden": [], "auto": ["car", "nitro"]}
         assert data["values"]["health"] == {"value": 800.0, "max": 1000.0}
         assert abs(data["values"]["nitro"]["value"] - 1.2) < 1e-6
         assert data["values"]["nitro"]["max"] == 1.0    # 1.2 charges seen so far: one whole charge
@@ -1094,6 +1094,167 @@ def test_weapon_object_is_dropped_when_it_is_reused_and_state_resets_with_the_ga
         mg.AMMO_OBJ.update(pid=None, objs={}, next_scan=0.0)
         for lk in locks.values():
             lk.objs, lk.next_look = [], 0.0
+
+
+MAP_PTR, MAP_VT = 0x1417F7F20, 0x1412637A0
+
+
+def _map_world(types_and_flags):
+    """Fake heap with the map icon manager and one element per (type, flags) given."""
+    mem = FakeMemory(SparseMem())
+    mgr, base = 0x817D3E00, 0x9DB761E0
+    mem.put(MAP_PTR, struct.pack("<Q", mgr))
+    mem.put(mgr, struct.pack("<QI", base, len(types_and_flags)))
+    for i, (typ, flags) in enumerate(types_and_flags):
+        e = base + i * 0xD0
+        mem.put(e, bytes(0xD0))
+        mem.put(e, struct.pack("<Q", MAP_VT))
+        mem.put(e + 0x60, bytes([typ]))
+        mem.put(e + 0xC9, bytes([flags]))
+    return mem, base
+
+
+def _flags(mem, base, i):
+    return mem.read(base + i * 0xD0 + 0xC9, 1)[0]
+
+
+def _map_reset():
+    mg.MAP.update(hidden=set(), held={}, next=0.0, file=None, pid=None, loaded=None)
+
+
+def test_map_hides_every_marker_of_the_chosen_types_and_nothing_else():
+    mem, base = _map_world([(0x09, 0x67), (0x09, 0x65), (0x4A, 0x77), (0x3E, 0x67)])
+    _map_reset()
+    try:
+        mg.MAP["hidden"] = {"scarecrow"}
+        assert mg.map_apply(mem) == 1
+        assert _flags(mem, base, 0) == 0x65              # bit 1 cleared, other bits kept
+        assert _flags(mem, base, 1) == 0x65              # was not revealed: left alone
+        assert _flags(mem, base, 2) == 0x77 and _flags(mem, base, 3) == 0x67
+        mg.MAP["hidden"] = {"scarecrow", "deathrun"}
+        assert mg.map_apply(mem) == 1 and _flags(mem, base, 2) == 0x75
+    finally:
+        _map_reset()
+
+
+def test_map_show_restores_only_what_the_service_hid():
+    mem, base = _map_world([(0x09, 0x67), (0x09, 0x65)])
+    _map_reset()
+    try:
+        mg.MAP["hidden"] = {"scarecrow"}
+        mg.map_apply(mem)
+        mg.MAP["hidden"] = set()
+        mg.map_apply(mem)
+        assert _flags(mem, base, 0) == 0x67              # revealed before: shown again
+        assert _flags(mem, base, 1) == 0x65              # never revealed: still hidden
+        assert mg.MAP["held"] == {}
+    finally:
+        _map_reset()
+
+
+def test_map_hides_again_when_the_game_shows_a_marker_and_keeps_the_first_original():
+    mem, base = _map_world([(0x09, 0x67)])
+    _map_reset()
+    try:
+        mg.MAP["hidden"] = {"scarecrow"}
+        mg.map_apply(mem)
+        mem.write(base + 0xC9, bytes([0x67]))            # the game reveals it again
+        assert mg.map_apply(mem) == 1 and _flags(mem, base, 0) == 0x65
+        mg.MAP["hidden"] = set()
+        mg.map_apply(mem)
+        assert _flags(mem, base, 0) == 0x67
+    finally:
+        _map_reset()
+
+
+def test_map_only_touches_elements_that_pass_the_checks():
+    mem, base = _map_world([(0x09, 0x67), (0x09, 0x67), (0x09, 0x67)])
+    mem.put(base + 0xD0, struct.pack("<Q", 0x1234))     # not a map icon (wrong vtable)
+    mem.put(base + 2 * 0xD0 + 0xC8, bytes([1]))         # has the override byte set
+    _map_reset()
+    try:
+        mg.MAP["hidden"] = {"scarecrow"}
+        assert mg.map_apply(mem) == 1
+        assert _flags(mem, base, 1) == 0x67 and _flags(mem, base, 2) == 0x67
+        bad = FakeMemory(SparseMem())                    # manager missing or implausible
+        assert mg.map_apply(bad) == 0
+        mem.put(0x817D3E00, struct.pack("<QI", base, 10 ** 7))
+        assert mg.map_apply(mem) == 0
+    finally:
+        _map_reset()
+
+
+def test_map_forgets_a_marker_whose_memory_was_reused():
+    mem, base = _map_world([(0x09, 0x67)])
+    _map_reset()
+    try:
+        mg.MAP["hidden"] = {"scarecrow"}
+        mg.map_apply(mem)
+        mem.put(base, struct.pack("<Q", 0))              # the array was freed and reused
+        mem.write(base + 0xC9, bytes([0x66]))
+        mg.MAP["hidden"] = set()
+        mg.map_apply(mem)
+        assert _flags(mem, base, 0) == 0x66 and mg.MAP["held"] == {}
+    finally:
+        _map_reset()
+
+
+def test_hide_command_sets_the_types_and_reports_the_state():
+    import tempfile
+    mem, base = _map_world([(0x09, 0x67), (0x4A, 0x67)])
+    _map_reset()
+    real_build = mg.game_build
+    mg.game_build = lambda pid: next(iter(mg.SUPPORTED_BUILDS))
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = run_fill(tmp, mem, "hide=scarecrow")
+            assert "hide: scarecrow" in out and "1 marker" in out
+            assert _flags(mem, base, 0) == 0x65 and _flags(mem, base, 1) == 0x67
+            assert mg.status_payload(1, mem)["modes"]["hidden"] == ["scarecrow"]
+            assert "unknown" in run_fill(tmp, mem, "hide=banana") and mg.MAP["hidden"] == {"scarecrow"}
+            assert "all shown" in run_fill(tmp, mem, "hide=off")
+            assert _flags(mem, base, 0) == 0x67 and mg.status_payload(1, mem)["modes"]["hidden"] == []
+            mg.game_build = lambda pid: "1:00000001"     # a build whose offsets are not known
+            assert "not verified" in run_fill(tmp, mem, "hide=scarecrow")
+            assert _flags(mem, base, 0) == 0x67 and mg.MAP["hidden"] == set()
+    finally:
+        mg.game_build = real_build
+        _map_reset()
+
+
+def test_hide_accepts_a_raw_type_name_for_probing():
+    assert mg.map_types("dig") == (0x3E,) and mg.map_types("t1b") == (0x1B,)
+    assert mg.map_types("deathrun") == (0x4A, 0x48, 0x4B, 0x4C)
+    assert mg.map_types("t1") == () and mg.map_types("tzz") == () and mg.map_types("0x1b") == ()
+    mem, base = _map_world([(0x1B, 0x67), (0x09, 0x67)])
+    _map_reset()
+    try:
+        mg.MAP["hidden"] = {"t1b"}
+        assert mg.map_apply(mem) == 1
+        assert _flags(mem, base, 0) == 0x65 and _flags(mem, base, 1) == 0x67
+    finally:
+        _map_reset()
+
+
+def test_a_restarted_service_still_shows_what_the_old_one_hid():
+    import tempfile
+    mem, base = _map_world([(0x09, 0x67), (0x3E, 0x67)])
+    _map_reset()
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            mg.MAP.update(file=tmp + "/map-held.json", pid=42, loaded=42)
+            mg.MAP["hidden"] = {"scarecrow", "dig"}
+            assert mg.map_apply(mem) == 2 and _flags(mem, base, 0) == 0x65
+            mg.MAP.update(hidden=set(), held={}, loaded=None, pid=None)     # the service restarts
+            mg.map_load(41)                                                  # another game process: ignored
+            assert mg.MAP["held"] == {}
+            mg.map_load(42)
+            assert len(mg.MAP["held"]) == 2
+            mg.map_apply(mem)                                                # hide=off
+            assert _flags(mem, base, 0) == 0x67 and _flags(mem, base, 1) == 0x67
+            assert mg.MAP["held"] == {}
+    finally:
+        _map_reset()
 
 
 if __name__ == "__main__":

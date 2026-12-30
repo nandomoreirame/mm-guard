@@ -17,7 +17,7 @@ Usage: mm-guard.py [--once] [--auto nitro,water,...]
   demand with mm-fill.
 """
 import json
-import os, signal, struct, sys, time
+import os, re, signal, struct, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import linux_backend
 
@@ -513,6 +513,112 @@ def parse_request(names):
         want += [n for n in EVERY if n not in want]       # god=on tops everything up first, like "all"
     return opts, plain, want
 
+# Map markers, for the build 76814792:5628a448 only (see spikes/map-markers/SPIKE.md). The game
+# keeps its map icons in one array behind a global pointer: elements of 0xD0 bytes that start with
+# the CGameMapIcon vtable, with the icon type in the byte at +0x60 and the visible flag in bit 1 of
+# the byte at +0xC9 (only when the byte at +0xC8 is 0). Plain reads and writes, no tracing.
+MAP_MANAGER, MAP_VTABLE, MAP_STRIDE, MAP_MAX = 0x1417F7F20, 0x1412637A0, 0xD0, 20000
+MAP_TYPE, MAP_OVERRIDE, MAP_FLAGS = 0x60, 0xC8, 0xC9
+MAP_CATEGORIES = {                                          # name -> icon types
+    "scarecrow": (0x09,), "deathrun": (0x4A, 0x48, 0x4B, 0x4C), "dig": (0x3E,),
+    "legend": (0x02,), "sniper": (0x04,), "treasure": (0x05,), "intel": (0x06,),
+    "digencounter": (0x07,), "minefield": (0x43,), "campcleared": (0x2F, 0x30, 0x31, 0x3D),
+    "lookout": (0x1A,), "encounter": (0x17,),
+}
+def map_types(name):
+    """Icon types of a category name, or of a raw probe name like "t1b" (type 0x1b); () when unknown."""
+    if name in MAP_CATEGORIES:
+        return MAP_CATEGORIES[name]
+    m = re.fullmatch(r"t([0-9a-f]{2})", name)
+    return (int(m.group(1), 16),) if m else ()
+
+MAP = {"hidden": set(), "held": {}, "next": 0.0, "file": os.path.join(REQ_DIR, "map-held.json"), "pid": None, "loaded": None}            # held: element address -> flags before we hid it
+
+def map_elements(mem):
+    """(address, type, flags) of every map icon that passes the checks; [] when the array is not there."""
+    try:
+        manager, = struct.unpack("<Q", mem.read(MAP_MANAGER, 8))
+        base, count = struct.unpack("<QI", mem.read(manager, 12))
+        if not 0 < count <= MAP_MAX:
+            return []
+        raw = mem.read(base, MAP_STRIDE * count)
+    except (OSError, struct.error):
+        return []
+    found = []
+    for i in range(count):
+        e = raw[i * MAP_STRIDE:(i + 1) * MAP_STRIDE]
+        if struct.unpack_from("<Q", e, 0)[0] == MAP_VTABLE and e[MAP_OVERRIDE] == 0:
+            found.append((base + i * MAP_STRIDE, e[MAP_TYPE], e[MAP_FLAGS]))
+    return found
+
+def map_save():
+    """Keep the held flags on disk: a service restart must still be able to show what it hid."""
+    path = MAP["file"]
+    if not path or MAP["pid"] is None:
+        return
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w") as fh:
+            json.dump({"pid": MAP["pid"], "held": {hex(a): v for a, v in MAP["held"].items()}}, fh)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+def map_load(pid):
+    """Take back the flags a previous service process held for this same game process."""
+    MAP["pid"], MAP["loaded"] = pid, pid
+    path = MAP["file"]
+    if not path:
+        return
+    try:
+        with open(path) as fh:
+            data = json.load(fh)
+        if data.get("pid") == pid:
+            for a, v in data["held"].items():
+                MAP["held"].setdefault(int(a, 16), int(v))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+
+def map_apply(mem):
+    """Hide every revealed marker of the hidden types and show again what we hid of the others.
+
+    Markers the game has not revealed stay as they are. Returns how many markers it hid now.
+    """
+    elements = {a: (t, f) for a, t, f in map_elements(mem)}
+    types = {t for c in MAP["hidden"] for t in map_types(c)}
+    hid = 0
+    try:
+        for addr, (typ, flags) in elements.items():
+            if typ in types and flags & 2:
+                MAP["held"].setdefault(addr, flags)          # the first original wins
+                mem.write(addr + MAP_FLAGS, bytes([flags & 0xFD]))
+                hid += 1
+        for addr, original in list(MAP["held"].items()):
+            info = elements.get(addr)
+            if info is None:
+                del MAP["held"][addr]                        # the memory was reused: forget it
+            elif info[0] not in types:
+                mem.write(addr + MAP_FLAGS, bytes([(info[1] & 0xFD) | (original & 2)]))
+                del MAP["held"][addr]
+    except OSError:
+        pass
+    map_save()
+    return hid
+
+def map_step(pid, mem):
+    """Reapply the hidden types about once a second: the game shows markers again as it reveals them."""
+    now = time.time()
+    if now < MAP["next"]:
+        return
+    if MAP["loaded"] != pid and game_build(pid) in SUPPORTED_BUILDS:
+        map_load(pid)
+    if not (MAP["hidden"] or MAP["held"]):
+        return
+    MAP["next"] = now + 1.0
+    if game_build(pid) in SUPPORTED_BUILDS:
+        map_apply(mem)
+
 def status_lock_value(lk, mem, maxv):
     """First known object of lk passing every check, as a {value, max} pair.
 
@@ -777,6 +883,7 @@ def status_payload(pid, mem, fresh=False):
                         "build": build,
                         "supported": build in SUPPORTED_BUILDS if build else None},
                "modes": {"god": GOD["on"], "jump": JUMP["on"], "fury": FURY["on"],
+                         "hidden": sorted(MAP["hidden"]),
                          "auto": sorted(AUTO)},
                "values": values}
     if LAST_RESULT is not None:
@@ -836,6 +943,25 @@ def serve_fill(pid, mem):
             AUTO.update((n, True) for n in picked)
             notes.append(f"auto: on for {' '.join(picked)}")
         want = [w for w in want if w != "auto"]
+    if "hide" in plain:
+        raw = opts.get("hide", "")
+        names = raw.replace(",", " ").split()
+        bad = [n for n in names if not map_types(n)]
+        valid = " ".join(MAP_CATEGORIES) + " or tNN for a raw type"
+        if game_build(pid) not in SUPPORTED_BUILDS:
+            notes.append("hide: this game build is not verified, nothing changed")
+        elif raw.lower() == "off":
+            MAP["hidden"].clear()
+            map_apply(mem)
+            notes.append("hide: all shown")
+        elif not names:
+            notes.append(f"hide: give names (use: {valid} or hide=off)")
+        elif bad:
+            notes.append(f"hide: unknown name \"{bad[0]}\" (use: {valid} or hide=off)")
+        else:
+            MAP["hidden"] = set(names)
+            notes.append(f"hide: {' '.join(sorted(MAP['hidden']))} ({map_apply(mem)} marker(s) hidden now)")
+        want = [w for w in want if w != "hide"]
     locks = [lk for lk in LOCKS if lk.name in want]
     pend = [lk for lk in locks if needs_capture(mem, lk)]
     for lk in pend:
@@ -1043,6 +1169,9 @@ def reset_run_state():
     """Clear per-run capture state; AUTO survives because it is user configuration."""
     GOD["on"], GOD["synced"], FURY["on"], LIFT["on"] = False, False, False, False
     JUMP.update(on=False, rcx=None, addr=None, next_try=0.0, delay=5.0, cur=None, prev=None)
+    MAP["held"].clear()
+    MAP["loaded"] = None
+    MAP["next"] = 0.0                        # the hidden types survive, like AUTO: the markers do not
     for lk in LOCKS:
         lk.target, lk.tids, lk.objs, lk.next_try, lk.delay = None, None, [], 0.0, BACK_MIN
         lk.next_scan, lk.scan_gap = 0.0, SCAN_GAP
@@ -1101,6 +1230,7 @@ def guard(pid, once):
                     last_window = time.time()
             if not once:
                 serve_fill(pid, mem)
+                map_step(pid, mem)
             apply_locks(mem, once)
             if once:
                 return
