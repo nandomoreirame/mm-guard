@@ -96,6 +96,15 @@ jobs:
         with:
           ref: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
 
+      - name: Fetch the build script when the tag predates it
+        run: |
+          if [ ! -f tools/build-release.sh ]; then
+            git config --global --add safe.directory "$GITHUB_WORKSPACE"
+            git fetch --depth=1 origin "$GITHUB_SHA"
+            git show "$GITHUB_SHA:tools/build-release.sh" > tools/build-release.sh
+            chmod +x tools/build-release.sh
+          fi
+
       - name: Run the tests
         run: |
           for f in tests/test_*.py; do python3 "$f" > /dev/null || { echo "FAIL $f"; exit 1; }; done
