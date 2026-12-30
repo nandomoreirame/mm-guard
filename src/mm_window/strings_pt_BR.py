@@ -62,7 +62,7 @@ STRINGS = {
     "tile_ammo": "Munição",
     "mode_god": "Modo deus",
     "mode_jump": "Modo pular alto",
-    "mode_harpoon": "Arpão sem recarga",
+    "mode_harpoon": "Recarga rápida de arpão",
     "mode_fury": "Sempre em fúria",
     "mode_auto_nitro": "Recarga de impulso automática",
     "mode_auto_car": "Reparo automático do carro",

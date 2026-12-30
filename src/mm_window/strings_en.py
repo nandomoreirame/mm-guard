@@ -62,7 +62,7 @@ STRINGS = {
     "tile_ammo": "Ammo",
     "mode_god": "God mode",
     "mode_jump": "High jump mode",
-    "mode_harpoon": "No harpoon reload",
+    "mode_harpoon": "Fast harpoon reload",
     "mode_fury": "Always in fury",
     "mode_auto_nitro": "Automatic boost refill",
     "mode_auto_car": "Automatic car repair",
