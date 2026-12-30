@@ -18,7 +18,7 @@ Mad Max's campaign asks you to farm boost, water, fuel, ammo and scrap again and
 - Leave automatic modes on: the boost refills when it runs out; car repair and health recover slowly, ammo and fuel stay topped up; god mode, 4x jump, fury and the fast harpoon reload are one switch each.
 - Add scrap in fixed steps (+500, +1K, +5K, +10K).
 - Hide a whole kind of marker on the map (scarecrows, death runs, dig sites, legend, sniper, treasure, intel and dig encounters, minefields, dismantled camps and plain encounters) with one switch, and show them again.
-- See what the game holds. Each card shows a percentage, the ammo card shows `n/max` per weapon, and a missing reading says "No reading" instead of a guess.
+- See what the game holds. Each card shows a percentage, the ammo card shows the count per weapon, and a missing reading says "No reading" instead of a guess.
 - Never write blind: every write checks a marker and a value range first, and a failed check writes nothing.
 - No injection into the game process, and no network access.
 

@@ -153,7 +153,7 @@ class Tile(Gtk.Button):
                 bar.remove_css_class("mmw-bar-low")
 
     def _refresh_ammo(self, tile):
-        """One row per weapon: name left, n/max right; no bar."""
+        """One row per weapon: name left, the count right; no bar."""
         self.bar.set_visible(False)
         if not tile["reading"]:
             self.ammo_rows.set_visible(False)

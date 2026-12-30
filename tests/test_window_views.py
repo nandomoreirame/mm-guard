@@ -60,9 +60,9 @@ def test_ammo_row_adds_the_loaded_count_when_the_weapon_is_known():
         "rifle": {"value": 11, "max": 15},
         "thunder": {"value": 0, "max": 15, "loaded": 0, "cap": 2}}})
     rows = dict(by_key(tiles, "ammo")["rows"])
-    assert rows["Shotgun"] == "8/10"          # 3 in the weapon + 5 in the bag, of 3 + 7
-    assert rows["Rifle"] == "11/15"           # never seen in hand: the bag alone
-    assert rows["Thunderpoon"] == "0/17"
+    assert rows["Shotgun"] == "8"             # 3 in the weapon + 5 in the bag, no limit shown
+    assert rows["Rifle"] == "11"              # never seen in hand: the bag alone
+    assert rows["Thunderpoon"] == "0"
 
 
 def test_ammo_tile_shows_three_counts_without_a_bar():
@@ -72,12 +72,12 @@ def test_ammo_tile_shows_three_counts_without_a_bar():
         "thunder": {"value": 0.0, "max": 3.0}}})
     ammo = by_key(tiles, "ammo")
     assert ammo["reading"] is True and ammo["plain"] is True
-    assert ammo["rows"] == [("Shotgun", "4/10"), ("Rifle", "7/10"),
-                            ("Thunderpoon", "0/3")]
+    assert ammo["rows"] == [("Shotgun", "4"), ("Rifle", "7"),
+                            ("Thunderpoon", "0")]
     assert ammo["low"] is False
     part = views.resource_tiles({"ammo": {
         "rifle": {"value": 7.0, "max": 10.0}}})
-    assert by_key(part, "ammo")["rows"] == [("Rifle", "7/10")]     # weapons not owned are not listed
+    assert by_key(part, "ammo")["rows"] == [("Rifle", "7")]        # weapons not owned are not listed
     assert views.command_for("ammo") == "rifle shotgun thunder"
     assert views.command_for("ammo", {"shotgun": {}}) == "shotgun"          # only what is owned
     assert views.command_for("ammo", {"rifle": {}, "shotgun": {}}) == "shotgun rifle"

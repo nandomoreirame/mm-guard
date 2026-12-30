@@ -560,8 +560,8 @@ def main(argv=None):
             assert label == i18n.tr("no_reading"), (key, label)
         rows = [(a.get_label(), b.get_label())
                 for a, b in tab.tiles["ammo"]._ammo_labels]
-        assert rows == [("SHOTGUN", "4/10"), ("RIFLE", "7/10"),
-                        ("THUNDERPOON", "0/3")], rows
+        assert rows == [("SHOTGUN", "4"), ("RIFLE", "7"),
+                        ("THUNDERPOON", "0")], rows
         assert tab.tiles["health"].value_label.get_label() == "80%"
         nitro = tab.tiles["nitro"]
         assert nitro.segments.get_visible() and not nitro.bar.get_visible()
