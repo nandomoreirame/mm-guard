@@ -1281,7 +1281,10 @@ def test_a_fill_and_the_auto_mode_skip_a_weapon_the_player_does_not_have():
     try:
         with tempfile.TemporaryDirectory() as tmp:
             out = run_fill(tmp, mem, "rifle shotgun")
-        assert "rifle: you do not have this weapon yet" in out and "shotgun: 0 -> 7" in out, out
+        assert "shotgun: 0 -> 7" in out and "rifle" not in out, out   # skipped without a word
+        with tempfile.TemporaryDirectory() as tmp2:
+            alone = run_fill(tmp2, mem, "rifle")
+        assert "rifle: you do not have this weapon yet" in alone, alone
         assert struct.unpack("<H", mem.read(0x23000 + 4, 2))[0] == 0
         mem.put(0x23000 + 4, struct.pack("<H", 3))           # the rifle is picked up
         mg.AMMO_SEEN["names"].clear()

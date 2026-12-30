@@ -1037,7 +1037,9 @@ def serve_fill(pid, mem):
         if unknown and not changes:
             lines.append("nitro: capacity unknown (use the nitro and wait for it to recharge once)")
         elif not_owned and not changes:
-            lines.append(f"{lk.name}: you do not have this weapon yet, skipped")
+            if sum(1 for x in locks if x.name in AMMO_NAMES) == 1:
+                lines.append(f"{lk.name}: you do not have this weapon yet, skipped")
+            # asked together with other weapons (ammo, all): skipped without a word
         elif not changes:
             lines.append(f"{lk.name}: not found ({lk.hint}), try again")
         for before, top in changes:
