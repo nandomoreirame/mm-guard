@@ -2,6 +2,7 @@
 
 import os
 import sys
+import tempfile
 import time
 
 import gi
@@ -11,7 +12,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
 from mm_window import client as client_mod
-from mm_window import about, cursor, fake, fonts, i18n, theme
+from mm_window import about, cursor, fake, fonts, i18n, settings, theme
 from mm_window import views
 from mm_window.about_tab import AboutTab
 from mm_window.logs_tab import LogsTab
@@ -120,7 +121,9 @@ class Window(Adw.ApplicationWindow):
                 self.stack.add_named(self.logs_tab, page)
             elif page == "about":
                 self.about_tab = AboutTab(
-                    about.read_version(os.path.dirname(assets_dir())))
+                    about.read_version(os.path.dirname(assets_dir())),
+                    settings.language(settings.config_path()),
+                    self._on_language)
                 self.stack.add_named(self.about_tab, page)
         # the Service page has no tab: the footer button opens it, and this
         # hidden toggle keeps every visible tab off while it shows
@@ -231,6 +234,13 @@ class Window(Adw.ApplicationWindow):
         self.map_tab.refresh(status.modes)
         self.about_tab.refresh(status.build, status.supported)
         self._update_actions()
+
+    def _on_language(self, code):
+        """Save the language and start the window again, so every label changes."""
+        if settings.set_language(settings.config_path(), code):
+            GLib.idle_add(self._relaunch)
+
+    _relaunch = staticmethod(lambda: relaunch())
 
     def send_command(self, text):
         """Disable actions, run the command, show its answer in the footer."""
@@ -407,12 +417,22 @@ def _smoke_service_tab(win):
     print("SMOKE_OK service-tab", flush=True)
 
 
+def relaunch():
+    """Start this program again in the same process, so a new language shows everywhere."""
+    argv = list(sys.argv[1:]) if getattr(sys, "frozen", False) else list(sys.argv)
+    os.execv(sys.executable, [sys.executable] + argv)
+
+
 def main(argv=None):
     """Run the window; --smoke checks the shell and exits."""
     args = sys.argv[1:] if argv is None else argv
     smoke = "--smoke" in args
     use_fake = smoke or os.environ.get("MM_WINDOW_FAKE") == "1"
-    i18n.set_language("en" if smoke else i18n.pick_language(os.environ))
+    if smoke:
+        os.environ["MM_WINDOW_CONFIG"] = os.path.join(
+            tempfile.mkdtemp(prefix="mmw-smoke-"), "window.json")
+    i18n.set_language("en" if smoke else settings.resolve_language(
+        os.environ, settings.config_path()))
     fonts.register_fonts(os.path.join(assets_dir(), "fonts"))
     if use_fake:
         transport = fake.FakeTransport(
@@ -555,6 +575,19 @@ def main(argv=None):
         assert tab.note.get_visible()
         tab.refresh(None, None)
         assert tab.support_label.get_label() == i18n.tr("about_game_closed")
+        assert tab.language_chips["auto"].get_active()      # nothing saved yet
+        started = []
+        win._relaunch = lambda: started.append(1)
+        tab.language_chips["pt_BR"].set_active(True)
+        ctx = GLib.MainContext.default()
+        while ctx.iteration(False):
+            pass
+        assert settings.language(settings.config_path()) == "pt_BR"
+        assert started == [1], started                      # the window starts again
+        tab.language_chips["auto"].set_active(True)
+        while ctx.iteration(False):
+            pass
+        assert settings.language(settings.config_path()) == "auto"
         print("SMOKE_OK about-tab", flush=True)
 
     def _smoke_modes_tab(win):
