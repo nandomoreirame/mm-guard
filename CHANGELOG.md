@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.7.0](https://github.com/nandomoreirame/mm-guard/compare/v0.6.0...v0.7.0) (2026-12-31)
+
+
+### Features
+
+* **web:** add the phone panel page source ([f11814f](https://github.com/nandomoreirame/mm-guard/commit/f11814fb5ea8cf957b04616a26cdd6962533c5fc))
+* **web:** add the phone panel server as the mm_web package ([0330304](https://github.com/nandomoreirame/mm-guard/commit/0330304b91a0db5ccbde65921ea9eac2805e31eb))
+* **window:** add the phone panel controller and its QR code ([1c02ffb](https://github.com/nandomoreirame/mm-guard/commit/1c02ffb136d5984c7c9f1427e5abd04e2d6f6510))
+* **window:** turn the phone panel on from the Service tab with a QR code ([6f6cdb9](https://github.com/nandomoreirame/mm-guard/commit/6f6cdb9501602ebd8bacd0e682d05232c648c440))
+
+
+### Bug Fixes
+
+* **service:** scale health and automatic heal to the biggest health seen ([7d84c2b](https://github.com/nandomoreirame/mm-guard/commit/7d84c2bf80bfe1cd46247aa67a470b2e0e7a74a6))
+
 ## [0.6.0](https://github.com/nandomoreirame/mm-guard/compare/v0.5.1...v0.6.0) (2026-12-31)
 
 
