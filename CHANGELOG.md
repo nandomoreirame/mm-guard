@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.6.0](https://github.com/nandomoreirame/mm-guard/compare/v0.5.1...v0.6.0) (2026-12-31)
+
+
+### Features
+
+* **window:** show the author and the source code link on the About page ([fc3326f](https://github.com/nandomoreirame/mm-guard/commit/fc3326f2bc80462b2bf9f516dca1257506e69c6f))
+
+
+### Bug Fixes
+
+* **service:** learn the boost capacity only from the player's own object ([a2360ab](https://github.com/nandomoreirame/mm-guard/commit/a2360abf2dc73917452d733671ce605b5e5298b7))
+
 ## [0.5.1](https://github.com/nandomoreirame/mm-guard/compare/v0.5.0...v0.5.1) (2026-12-31)
 
 
