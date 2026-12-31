@@ -23,6 +23,9 @@ if [ ! -x "$VENV/bin/python" ]; then
     "$VENV/bin/python" -m pip install --quiet pyinstaller
 fi
 
+# the phone panel page goes into the bundle: build it first (needs Node and pnpm)
+(cd "$ROOT/web" && pnpm install --frozen-lockfile && pnpm build)
+
 "$VENV/bin/python" -m PyInstaller --noconfirm --distpath "$ROOT/dist" \
     --workpath "$ROOT/build" "$ROOT/packaging/mm-window.spec"
 

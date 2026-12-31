@@ -42,6 +42,10 @@ if [ "$build" = 1 ]; then
         /usr/bin/python3 -m venv --system-site-packages "$ROOT/.venv-spike"
         "$PY" -m pip install pyinstaller
     fi
+    if [ ! -f "$ROOT/web/dist/index.html" ]; then
+        echo "building the phone panel page (web/dist)"
+        (cd "$ROOT/web" && pnpm install --frozen-lockfile && pnpm build)
+    fi
     echo "building dist/mm-window (this takes a couple of minutes)"
     "$PY" -m PyInstaller --noconfirm --distpath "$ROOT/dist" \
         --workpath "$ROOT/build" "$ROOT/packaging/mm-window.spec"

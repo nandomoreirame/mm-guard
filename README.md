@@ -20,11 +20,12 @@ Mad Max's campaign asks you to farm boost, water, fuel, ammo and scrap again and
 - Hide a whole kind of marker on the map (scarecrows, death runs, dig sites, legend, sniper, treasure, intel and dig encounters, minefields, dismantled camps and plain encounters) with one switch, and show them again.
 - See what the game holds. Each card shows a percentage, the ammo card shows the count per weapon, and a missing reading says "No reading" instead of a guess.
 - Never write blind: every write checks a marker and a value range first, and a failed check writes nothing.
-- No injection into the game process, and no network access.
+- Control it from your phone: turn on the phone panel in the window, scan the QR code, and use the same controls over Tailscale.
+- No injection into the game process. The only network surface is the phone panel, which is off until you turn it on (see [Security](#security)).
 
 ## Install
 
-You need Linux with a systemd user session, Mad Max running through Proton, and Python 3.14. Building the window also needs GTK 4, libadwaita and PyGObject (tested with GTK 4.24, libadwaita 1.10 and PyGObject 3.58).
+You need Linux with a systemd user session, Mad Max running through Proton, and Python 3.14. The phone panel also needs Tailscale (on the PC and on the phone) and the `qrencode` package (`pacman -S qrencode`). Building the window also needs GTK 4, libadwaita and PyGObject (tested with GTK 4.24, libadwaita 1.10 and PyGObject 3.58), plus Node 22 or newer with pnpm to build the phone panel page.
 
 **1. The window.** Pick one.
 
@@ -84,6 +85,8 @@ Start the game, load a save, then open **MM-Guard** from your launcher (or run `
 - **Footer:** the status, and a button that opens the service page (start, stop, restart).
 - **Logs** and **About** are the icons at the top right. About shows the version, the author with a link to the source code, whether your `MadMax.exe` build is one that was tested, and the language of the window. The top of the window shows the slot and the time of the save the game is running (the save written last).
 
+- **Phone panel (Service page):** **Turn on** starts a small web server for your user and shows its address with a QR code. Scan it with a phone that is on the same Tailscale tailnet. It has the same fill buttons, switches and map toggles as the window. **Turn off**, or closing the window, stops it. It needs `qrencode` for the QR code (without it the address is still shown) and Tailscale on the PC and on the phone.
+
 The same service answers a small command line client, `src/mm-fill`:
 
 ```sh
@@ -116,6 +119,7 @@ Three parts, one rule: only the service touches game memory.
 
 - **Service** (`src/mm-guard.py`): waits for `MadMax.exe`, finds the objects it needs with plain memory scans where the game's data allows it and, where it does not, with a short hardware-breakpoint capture through `ptrace`. It checks a marker before every write.
 - **Window** (`src/mm_window/`, GTK 4 with libadwaita) and **CLI** (`src/mm-fill`): ask the service for a status or a fill through files in `$XDG_RUNTIME_DIR/mm-guard`. They never read memory.
+- **Phone panel** (`src/mm_web/`, page in `web/`): a web server the window starts as a child process on request. It speaks to the service through the same files and never touches game memory.
 - **Backend** (`src/linux_backend.py`): the only code that uses `/proc` and `ptrace`, behind the `MemoryBackend` interface in `src/memory_backend.py`.
 
 Some values (water, fuel, scrap, ammo, health, boost) are found by scanning for their records, so a Reload can find them without any action in the game. Others are captured when you fill them. Details and the reasoning are in [docs/PRD.md](docs/PRD.md) and [docs/spikes/](docs/spikes/).
@@ -128,13 +132,15 @@ Tests are plain Python, with no pytest. Each file prints `ok <name>` lines and a
 for f in tests/test_*.py; do python3 "$f"; done
 python3 src/mm-window.py --smoke         # window checks; needs a Wayland or X11 display
 tools/dev-preview.sh --page map        # the window from source against the real service (--fake needs no game)
+cd web && pnpm install && pnpm test && pnpm lint && pnpm build   # the phone panel page (writes web/dist)
 ```
 
 The tests and the fake window need no game. `tools/dev-install.sh` copies only the three service files to `/usr/local/lib/mm-guard`.
 
 ## Security
 
-- **Network:** none. The code opens no socket and makes no request. The window, the CLI and the service talk through files in `$XDG_RUNTIME_DIR/mm-guard`, a directory created with mode `0700` (it falls back to `/tmp/mm-guard` only when that variable is missing).
+- **Network:** the service, the CLI and the window talk through files in `$XDG_RUNTIME_DIR/mm-guard`, a directory created with mode `0700` (it falls back to `/tmp/mm-guard` only when that variable is missing). The service opens no socket and makes no request. The one exception is the phone panel, below.
+- **Phone panel (off by default):** turning it on opens one TCP port (8787) on the Tailscale address only, in a process of your user without `CAP_SYS_PTRACE`. It never listens on `0.0.0.0` or on your LAN address, and it refuses to start when Tailscale is down. Every request must come from a Tailscale address, the `Host` header must be this machine's Tailscale address or name (this stops DNS rebinding), a `POST` with a foreign `Origin` is refused, and a command must be JSON of at most 4 KB. There is no password: any device of your tailnet that can reach the port can control the game while it is on, so restrict it with a Tailscale ACL on a shared tailnet. It sends only a closed list of commands that mirrors `mm-fill`; anything else is a `400` and never reaches the service. The QR code is made by the `qrencode` program, which receives the address on its standard input. The panel stops when you turn it off or close the window.
 - **What it writes:** the memory of `MadMax.exe`, owned by your user, through `/proc/<pid>/mem` and `ptrace`. Only the service does it, and only after a marker and range check. It never edits your save.
 - **Privilege:** the service runs a root-owned copy of Python with `cap_sys_ptrace=ep` in `/usr/local/lib/mm-guard`. Anyone who can run that copy gets `CAP_SYS_PTRACE` and can attach to other processes of the same user. Keep the directory root-owned, use this on a machine you trust, and remove the capability with `sudo rm -r /usr/local/lib/mm-guard` when you stop using it.
 - **Installers:** `tools/install.sh` needs no root. `tools/dev-install.sh` needs root and copies three files into `/usr/local/lib/mm-guard`; it does not touch the interpreter or the capability.

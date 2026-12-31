@@ -89,7 +89,7 @@ jobs:
       - name: Install the system packages
         run: |
           pacman -Syu --noconfirm --needed git github-cli python python-pip python-gobject \
-            gtk4 libadwaita xorg-server-xvfb librsvg binutils tar gzip
+            gtk4 libadwaita xorg-server-xvfb librsvg binutils tar gzip nodejs pnpm
 
       - name: Checkout the release tag
         uses: actions/checkout@v4

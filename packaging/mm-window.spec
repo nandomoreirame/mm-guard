@@ -6,6 +6,7 @@ a = Analysis(
     pathex=[],
     binaries=[],
     datas=[('../assets', 'assets'),
+           ('../web/dist', 'web'),
            ('../.release-please-manifest.json', '.')],
     hiddenimports=[],
     hookspath=[],
