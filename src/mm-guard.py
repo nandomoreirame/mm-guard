@@ -411,6 +411,62 @@ def apply_locks(mem, once):
 SCRAP = Lock("scrap", "", "rdi", 0xC, 0.0, {0: 0x61B297C4, 8: 0x44}, scan=True)
 SCRAP_ADD, SCRAP_MAX = 5000.0, 999999.0
 
+# Griffa tokens and Legend rank (build 76814792:5628a448 only). A global pointer leads to the
+# player's state object: the token count is a u32 at +0x128 and the Legend rank (0..10, 10 is the
+# highest, "Guerreiro da Estrada") a u32 at +0x134. The Griffa trade screen shows balance = tokens
+# minus what was spent in this visit and will not close above 0, so tokens the skills cannot take
+# stay stuck: take them off with tokens=-N. The rank decides how many skill slots are open.
+STATE_PTR, TOKENS_OFF, RANK_OFF = 0x1417FE7E0, 0x128, 0x134
+TOKENS_MAX, TOKENS_SANE, RANK_MAX = 999, 100000, 10
+
+def griffa_field(mem, off, sane):
+    """(address, value) of a field of the state object; OSError when the object or the value is not believable."""
+    obj = ptr(mem, STATE_PTR)
+    if not 0x10000 < obj < 0x7FFFFFFFFFFF:
+        raise OSError("not found")
+    value = read_struct(mem, obj + off, "<I")
+    if value > sane:
+        raise OSError(f"the stored value ({value}) is not believable, nothing written")
+    return obj + off, value
+
+def griffa_tokens_line(mem, raw):
+    """tokens=N adds, tokens=-N removes, tokens=clear sets 0 (kept between 0 and TOKENS_MAX)."""
+    usage = "tokens: give an amount: tokens=50 adds, tokens=-20 removes, tokens=clear sets 0"
+    text = (raw or "").strip().lower()
+    if text == "clear":
+        delta = None
+    else:
+        try:
+            delta = int(text)
+        except ValueError:
+            return usage
+        if abs(delta) > 1_000_000:
+            return usage
+    try:
+        addr, before = griffa_field(mem, TOKENS_OFF, TOKENS_SANE)
+        new = 0 if delta is None else max(0, min(TOKENS_MAX, before + delta))
+        mem.write(addr, struct.pack("<I", new))
+    except (OSError, struct.error) as exc:
+        return f"tokens: {exc}" if "believable" in str(exc) else "tokens: not found (load a save first), try again"
+    return f"tokens: {before} -> {new}" + (" (limit)" if new == TOKENS_MAX and delta else "")
+
+def griffa_rank_line(mem, raw):
+    """rank=N sets the Legend rank, rank=max sets the highest (10)."""
+    usage = f"rank: give a number from 0 to {RANK_MAX}, or rank=max"
+    text = (raw or "").strip().lower()
+    try:
+        new = RANK_MAX if text == "max" else int(text)
+    except ValueError:
+        return usage
+    if not 0 <= new <= RANK_MAX:
+        return usage
+    try:
+        addr, before = griffa_field(mem, RANK_OFF, RANK_MAX)
+        mem.write(addr, struct.pack("<I", new))
+    except (OSError, struct.error) as exc:
+        return f"rank: {exc}" if "believable" in str(exc) else "rank: not found (load a save first), try again"
+    return f"rank: {before} -> {new}"
+
 # Godmode: "mov [r11+0E9],al" is preceded by "movzx eax,byte [rip+disp]"; that global byte
 # is copied into the character's invulnerable flag. on = 1, off = 0. It runs for every
 # character, so enemies may become invulnerable too.
@@ -601,7 +657,7 @@ AMMO_CEILING = 999   # no bag holds more than this; anything above is stale memo
 AMMO_NAMES = ("rifle", "shotgun", "thunder")   # shown together as "ammo" in status
 LAST_RESULT = None   # text of the last fill response; status reports it and never sets it
 
-EXTRA = ["scrap", "god", "fury", "up", "pos"]   # not part of "all"; scrap=20000 god=on fury=on up=10
+EXTRA = ["scrap", "tokens", "rank", "god", "fury", "up", "pos"]   # not part of "all"; scrap=20000 tokens=50 rank=max god=on fury=on up=10
 EVERY = [lk.name for lk in LOCKS if lk.name not in EXTRA] + ["car"]
 
 def parse_request(names):
@@ -1218,6 +1274,12 @@ def serve_fill(pid, mem):
                 except (OSError, struct.error):
                     SCRAP.objs = []
                     lines.append("scrap: record invalid right now, try again")
+    for name, line_for in (("tokens", griffa_tokens_line), ("rank", griffa_rank_line)):
+        if name in want:
+            if game_build(pid) not in SUPPORTED_BUILDS:
+                lines.append(f"{name}: this game build is not verified, nothing changed")
+            else:
+                lines.append(line_for(mem, opts.get(name)))
     if "god" in want:
         state = opts.get("god", "").lower()
         wanted = {"on": 1, "1": 1, "off": 0, "0": 0}.get(state)

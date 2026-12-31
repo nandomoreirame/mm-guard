@@ -1841,6 +1841,85 @@ def test_harpoon_command_turns_the_mode_on_and_off_and_shows_it_in_status():
         _harpoon_reset()
 
 
+def _griffa_world(tokens=67, rank=7):
+    """A fake state object behind the global pointer: tokens at +0x128, Legend rank at +0x134."""
+    mem = FakeMemory(SparseMem())
+    state = 0x30000
+    mem.put(mg.STATE_PTR, struct.pack("<Q", state))
+    mem.put(state + mg.TOKENS_OFF, struct.pack("<I", tokens))
+    mem.put(state + mg.RANK_OFF, struct.pack("<I", rank))
+    return mem, state
+
+
+def _griffa_vals(mem, state):
+    return (struct.unpack("<I", mem.read(state + mg.TOKENS_OFF, 4))[0],
+            struct.unpack("<I", mem.read(state + mg.RANK_OFF, 4))[0])
+
+
+def test_tokens_add_remove_and_clear_within_0_and_999():
+    import tempfile
+    mem, state = _griffa_world(67, 7)
+    real_build = mg.game_build
+    mg.game_build = lambda pid: next(iter(mg.SUPPORTED_BUILDS))
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            assert "tokens: 67 -> 100" in run_fill(tmp, mem, "tokens=33")
+            assert _griffa_vals(mem, state) == (100, 7)
+            assert "tokens: 100 -> 97" in run_fill(tmp, mem, "tokens=-3")
+            assert "tokens: 97 -> 999" in run_fill(tmp, mem, "tokens=5000") and _griffa_vals(mem, state)[0] == 999
+            assert "tokens: 999 -> 0" in run_fill(tmp, mem, "tokens=-5000")
+            run_fill(tmp, mem, "tokens=40")
+            assert "tokens: 40 -> 0" in run_fill(tmp, mem, "tokens=clear")
+            assert "give" in run_fill(tmp, mem, "tokens=abc") and _griffa_vals(mem, state)[0] == 0
+            assert "give" in run_fill(tmp, mem, "tokens")                  # a bare name needs a value
+    finally:
+        mg.game_build = real_build
+
+
+def test_rank_sets_the_legend_rank_and_max_is_10():
+    import tempfile
+    mem, state = _griffa_world(67, 7)
+    real_build = mg.game_build
+    mg.game_build = lambda pid: next(iter(mg.SUPPORTED_BUILDS))
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            assert "rank: 7 -> 10" in run_fill(tmp, mem, "rank=max")
+            assert _griffa_vals(mem, state) == (67, 10)
+            assert "rank: 10 -> 4" in run_fill(tmp, mem, "rank=4")
+            assert "give" in run_fill(tmp, mem, "rank=11") and _griffa_vals(mem, state)[1] == 4
+            assert "give" in run_fill(tmp, mem, "rank=-1") and "give" in run_fill(tmp, mem, "rank=x")
+    finally:
+        mg.game_build = real_build
+
+
+def test_griffa_commands_are_not_part_of_all_and_refuse_bad_state():
+    import tempfile
+    mem, state = _griffa_world(67, 7)
+    real_build = mg.game_build
+    mg.game_build = lambda pid: next(iter(mg.SUPPORTED_BUILDS))
+    try:
+        assert "tokens" in mg.EXTRA and "rank" in mg.EXTRA
+        with tempfile.TemporaryDirectory() as tmp:
+            run_fill(tmp, mem, "all")
+            assert _griffa_vals(mem, state) == (67, 7)                      # "all" never touches them
+            mem.put(state + mg.TOKENS_OFF, struct.pack("<I", 4_000_000_000))
+            out = run_fill(tmp, mem, "tokens=1")
+            assert "not believable" in out
+            assert struct.unpack("<I", mem.read(state + mg.TOKENS_OFF, 4))[0] == 4_000_000_000
+            mem.put(state + mg.TOKENS_OFF, struct.pack("<I", 67))
+            mem.put(state + mg.RANK_OFF, struct.pack("<I", 99))
+            assert "not believable" in run_fill(tmp, mem, "rank=max")
+            mem.put(state + mg.RANK_OFF, struct.pack("<I", 7))
+            mem.put(mg.STATE_PTR, struct.pack("<Q", 0))
+            assert "not found" in run_fill(tmp, mem, "tokens=1")
+            mem.put(mg.STATE_PTR, struct.pack("<Q", state))
+            mg.game_build = lambda pid: "1:00000001"
+            assert "not verified" in run_fill(tmp, mem, "tokens=5") and _griffa_vals(mem, state) == (67, 7)
+            assert "not verified" in run_fill(tmp, mem, "rank=max") and _griffa_vals(mem, state) == (67, 7)
+    finally:
+        mg.game_build = real_build
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
