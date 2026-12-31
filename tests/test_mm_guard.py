@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 import struct
+import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -1045,6 +1046,50 @@ def test_water_is_found_by_its_stat_record_and_still_guarded_for_captures():
         assert got == {"value": 500.0, "max": 1000.0}
     finally:
         water.objs = []
+
+
+def test_status_shows_health_above_1000_and_keeps_that_as_the_max():
+    mem = FakeMemory(SparseMem())
+    health = next(l for l in mg.LOCKS if l.name == "health")
+    hobj = 0x27000
+    mem.put(hobj, struct.pack("<II", 0x41289298, 1))
+    mem.put(hobj + 0x1C, struct.pack("<f", 1300.0))
+    health.objs = [hobj]
+    mg.HEALTH_PEAK[0] = 1000.0
+    real_file, mg.PEAK_FILE = mg.PEAK_FILE, os.path.join(tempfile.mkdtemp(), "peak")
+    try:
+        assert mg.status_payload(1, mem)["values"]["health"] == {"value": 1300.0, "max": 1300.0}
+        mem.put(hobj + 0x1C, struct.pack("<f", 650.0))
+        assert mg.status_payload(1, mem)["values"]["health"] == {"value": 650.0, "max": 1300.0}
+        mg.HEALTH_PEAK[0] = 1000.0                   # a restart: the peak comes back from disk
+        mg.load_health_peak()
+        assert mg.HEALTH_PEAK[0] == 1300.0
+    finally:
+        health.objs = []
+        mg.HEALTH_PEAK[0] = 1000.0
+        mg.PEAK_FILE = real_file
+
+
+def test_automatic_health_scales_with_the_remembered_peak():
+    mem, lk, obj = _heal_world(1175.0)                  # just above 90% of 1300 (1170): not below yet
+    real_file, mg.PEAK_FILE = mg.PEAK_FILE, os.path.join(tempfile.mkdtemp(), "peak")
+    mg.HEALTH_PEAK[0] = 1300.0
+    mg.GOD["on"] = False
+    mg.AUTO = {"heal": True}
+    try:
+        mg.heal_step(mem, now=100.0)
+        assert not mg.HEAL["active"]
+        mem.put(obj + 0x1C, struct.pack("<f", 973.0))   # the reported case: 75% of 1300
+        mg.heal_step(mem, now=100.0)
+        assert mg.HEAL["active"]
+        mg.heal_step(mem, now=101.0)
+        assert abs(_heal_val(mem, obj) - (973.0 + mg.HEAL_RATE * 1.3)) < 1e-2
+    finally:
+        lk.objs = []
+        mg.HEAL.update(active=False, last=None)
+        mg.AUTO = {}
+        mg.HEALTH_PEAK[0] = 1000.0
+        mg.PEAK_FILE = real_file
 
 
 def test_nitro_is_not_written_while_the_capacity_is_unknown():

@@ -29,7 +29,8 @@ CAR_OFFS = [0x740, 0x0, 0x20, 0xBD8, 0x298, 0x128, 0x2A0]   # applied in this or
 CAR_REPAIR_START = 90.0   # the automatic repair starts below this and goes on up to 100
 CAR_REPAIR_RATE = 2.0     # percent per second: slow on purpose
 CAR_REPAIR = {"active": False, "last": None}
-HEAL_START, HEAL_RATE, HEAL_FULL = 900.0, 20.0, 1000.0   # automatic health: starts below 90%, 2% of 1000 a second
+HEAL_START, HEAL_RATE, HEAL_FULL = 900.0, 20.0, 1000.0   # automatic health at the base 1000: starts below 90%, 2% a second
+HEALTH_PEAK = [1000.0]    # the biggest health seen: upgrades and saves raise the bar above 1000 (the heal mode scales with it)
 HEAL = {"active": False, "last": None}
 GOD_LOCKED = ("heal", "car")   # automatic modes that cannot run while godmode is on
 WAIT = 3.0
@@ -567,6 +568,29 @@ def read_xzy(mem, addr):
 REQ_DIR = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "mm-guard")
 REQ = os.path.join(REQ_DIR, "fill")
 RES = os.path.join(REQ_DIR, "result")
+PEAK_FILE = os.path.join(REQ_DIR, "health-peak")
+
+def load_health_peak(path=None):
+    """The biggest health seen survives a service restart (the bar cannot be read from the game)."""
+    try:
+        with open(path or PEAK_FILE) as f:
+            v = float(f.read().strip())
+        if 1000.0 <= v <= 2000.0:
+            HEALTH_PEAK[0] = max(HEALTH_PEAK[0], v)
+    except (OSError, ValueError):
+        pass
+
+def note_health(value, path=None):
+    """Raise the remembered health peak (and keep it on disk) when value is a new high."""
+    if value > HEALTH_PEAK[0]:
+        HEALTH_PEAK[0] = value
+        try:
+            with open(path or PEAK_FILE, "w") as f:
+                f.write(f"{value:.1f}\n")
+        except OSError:
+            pass
+    return HEALTH_PEAK[0]
+
 CAR_FULL = 100.0
 # Game builds the byte patterns and ids were checked on: "size:PE timestamp" of MadMax.exe.
 SUPPORTED_BUILDS = {"76814792:5628a448"}
@@ -947,9 +971,13 @@ def status_payload(pid, mem, fresh=False):
                          if sane(fuel, read_val(mem, fuel, o))]
         for name, maxv in (("health", 1000.0), ("nitro", 4.0), ("water", 1000.0),
                            ("fuel", fuel.fill * 2)):
+            if name == "health":
+                maxv = next(x for x in LOCKS if x.name == name).maxsane
             v = status_lock_value(next(x for x in LOCKS if x.name == name), mem, maxv)
             if v is not None:
-                if name == "fuel":
+                if name == "health":
+                    v["max"] = note_health(v["value"])
+                elif name == "fuel":
                     fuel.full = max(fuel.full, v["value"])
                     v["max"] = fuel.full
                 elif name == "nitro":
@@ -1425,18 +1453,20 @@ def heal_step(mem, now=None):
             if not obj_ok(mem, lk, o):
                 continue
             cur = read_val(mem, lk, o)
-            if not 1.0 <= cur < HEAL_FULL or cur > lk.maxsane:
+            full = note_health(cur) if 1.0 <= cur <= lk.maxsane else HEALTH_PEAK[0]
+            scale = full / HEAL_FULL
+            if not 1.0 <= cur < full or cur > lk.maxsane:
                 heal["active"] = False
                 return
             if not heal["active"]:
-                if cur < HEAL_START:
+                if cur < HEAL_START * scale:
                     heal["active"], heal["last"] = True, now
                 return
             dt = min(max(now - heal["last"], 0.0), 1.0)      # a menu or a load never jumps the health
             heal["last"] = now
-            new = min(HEAL_FULL, cur + HEAL_RATE * dt)
+            new = min(full, cur + HEAL_RATE * scale * dt)
             mem.write(o + lk.off, struct.pack(lk.fmt, new))
-            heal["active"] = new < HEAL_FULL
+            heal["active"] = new < full
             return
         except (OSError, struct.error):
             continue
@@ -1486,6 +1516,7 @@ def guard(pid, once):
     reset_run_state()
     last_window = 0.0
     os.makedirs(REQ_DIR, mode=0o700, exist_ok=True)
+    load_health_peak()
     mem = BACKEND.attach(pid)
     try:
         while True:
