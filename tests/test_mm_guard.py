@@ -1092,6 +1092,39 @@ def test_automatic_health_scales_with_the_remembered_peak():
         mg.PEAK_FILE = real_file
 
 
+def test_fill_health_goes_to_the_remembered_peak_not_to_1000():
+    mem, lk, obj = _heal_world(1000.0)                   # 56% of a 1797 bar after Longevity
+    real_file, mg.PEAK_FILE = mg.PEAK_FILE, os.path.join(tempfile.mkdtemp(), "peak")
+    mg.HEALTH_PEAK[0] = 1797.0
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = run_fill(tmp, mem, "health")
+        assert "1000 -> 1797" in out, out
+        assert _heal_val(mem, obj) == 1797.0
+        with tempfile.TemporaryDirectory() as tmp:
+            assert "already full (1797)" in run_fill(tmp, mem, "health")
+        assert _heal_val(mem, obj) == 1797.0
+    finally:
+        lk.objs = []
+        mg.HEALTH_PEAK[0] = 1000.0
+        mg.PEAK_FILE = real_file
+
+
+def test_fill_health_never_lowers_a_bar_that_is_above_the_remembered_peak():
+    mem, lk, obj = _heal_world(2300.0)                   # a new high the peak has not seen yet
+    real_file, mg.PEAK_FILE = mg.PEAK_FILE, os.path.join(tempfile.mkdtemp(), "peak")
+    mg.HEALTH_PEAK[0] = 1000.0
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = run_fill(tmp, mem, "health")
+        assert "already full (2300)" in out, out
+        assert _heal_val(mem, obj) == 2300.0 and mg.HEALTH_PEAK[0] == 2300.0
+    finally:
+        lk.objs = []
+        mg.HEALTH_PEAK[0] = 1000.0
+        mg.PEAK_FILE = real_file
+
+
 def test_nitro_is_not_written_while_the_capacity_is_unknown():
     lk, mem = nitro(), FakeMemory(FakeMem())
     lk.peak = 0.0

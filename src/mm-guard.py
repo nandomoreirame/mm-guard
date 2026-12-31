@@ -92,7 +92,7 @@ LOCKS = [
     # Max health: mov eax,[rcx+1C]; 0..1000. In godmode: below 5% (50) back at 90%. min_val 1 leaves
     # death alone; vtable 0x141289298 at +0 identifies the object.
     Lock("health", "8B 41 1C 89 47 FC", "rcx", 0x1C, 900.0, {0: 0x41289298, 4: 0x1},
-         trigger=50.0, min_val=1.0, full=1000.0, scan=True, maxsane=2000.0,
+         trigger=50.0, min_val=1.0, full=1000.0, scan=True, maxsane=4000.0,
          hint="try again in a few seconds"),
     # shotgun: same table and instruction; id 0xA83A99C8 (seen in the ammo spike dump).
     # Refill target is 99 for every weapon, counting what is loaded: the bag gets 99 minus the shells in
@@ -575,7 +575,7 @@ def load_health_peak(path=None):
     try:
         with open(path or PEAK_FILE) as f:
             v = float(f.read().strip())
-        if 1000.0 <= v <= 2000.0:
+        if 1000.0 <= v <= 4000.0:
             HEALTH_PEAK[0] = max(HEALTH_PEAK[0], v)
     except (OSError, ValueError):
         pass
@@ -1163,6 +1163,8 @@ def serve_fill(pid, mem):
                 top = nitro_capacity(lk) if lk.name == "nitro" else lk.full
                 if lk.name in AMMO_NAMES:
                     top = ammo_bag_target(mem, lk.name)
+                if lk.name == "health":
+                    top = max(top, note_health(before))   # Longevity raises the bar: fill to the biggest seen
                 if top is None:
                     unknown = True            # the game has not shown the charge capacity yet
                     continue
