@@ -1,0 +1,10 @@
+{
+  "name": "MM-Guard",
+  "short_name": "MM-Guard",
+  "description": "Phone control panel for the mm-guard service",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#1C1C1B",
+  "theme_color": "#1C1C1B",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}
