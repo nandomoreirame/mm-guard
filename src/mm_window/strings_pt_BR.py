@@ -15,6 +15,8 @@ STRINGS = {
     "about_blurb": "Mantém os recursos do Mad Max (2015) cheios no Linux.",
     "about_version": "Versão",
     "about_license": "Licença",
+    "about_author": "Autor",
+    "about_source": "Código-fonte",
     "about_language": "Idioma",
     "lang_auto": "Sistema",
     "lang_en": "English",

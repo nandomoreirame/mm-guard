@@ -15,6 +15,8 @@ STRINGS = {
     "about_blurb": "Keeps Mad Max (2015) resources topped up on Linux.",
     "about_version": "Version",
     "about_license": "License",
+    "about_author": "Author",
+    "about_source": "Source code",
     "about_language": "Language",
     "lang_auto": "System",
     "lang_en": "English",

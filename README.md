@@ -82,7 +82,7 @@ Start the game, load a save, then open **MM-Guard** from your launcher (or run `
 - **Modes:** god mode (Max and the car indestructible, which turns off automatic health and car repair), 4x jump, fury and the fast harpoon reload, plus the automatic switches: health, ammo, car repair, fuel and fast boost refill. The service starts with every automatic mode off; the window turns each one on.
 - **Map:** one switch per marker type to hide on the map and the minimap (eleven kinds for now). It only hides markers you have already found; turning a switch off shows them again.
 - **Footer:** the status, and a button that opens the service page (start, stop, restart).
-- **Logs** and **About** are the icons at the top right. About shows the version, whether your `MadMax.exe` build is one that was tested, and the language of the window. The top of the window shows the slot and the time of the save the game is running (the save written last).
+- **Logs** and **About** are the icons at the top right. About shows the version, the author with a link to the source code, whether your `MadMax.exe` build is one that was tested, and the language of the window. The top of the window shows the slot and the time of the save the game is running (the save written last).
 
 The same service answers a small command line client, `src/mm-fill`:
 
@@ -108,7 +108,7 @@ src/mm-fill status           # service, game, modes and values as JSON
 
 | About |
 |---|
-| ![The About page: version, license, game build and whether that build was tested.](screenshots/about.png) |
+| ![The About page: version, license, author and source code link, game build and whether that build was tested.](screenshots/about.png) |
 
 ## How it works
 

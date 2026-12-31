@@ -45,6 +45,13 @@ def test_support_text_has_three_states():
     assert about.support_key("1:2", False) == "about_build_unsupported"
 
 
+def test_author_is_the_github_user_and_the_link_points_to_the_source_code():
+    assert about.AUTHOR == "nandomoreirame"
+    assert about.SOURCE_URL == "https://github.com/nandomoreirame/mm-guard"
+    assert about.SOURCE_URL.startswith("https://github.com/" + about.AUTHOR + "/")
+    assert about.link_text(about.SOURCE_URL) == "github.com/nandomoreirame/mm-guard"
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

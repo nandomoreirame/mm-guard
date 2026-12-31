@@ -631,6 +631,8 @@ def main(argv=None):
         assert tab.build_label.get_label() == "76814792:5628a448"
         assert tab.support_label.get_label() == i18n.tr("about_build_supported")
         assert not tab.note.get_visible()
+        assert tab.source_link.get_uri() == about.SOURCE_URL
+        assert tab.source_link.get_label() == "github.com/nandomoreirame/mm-guard"
         tab.refresh("1:00000001", False)
         assert tab.note.get_visible()
         tab.refresh(None, None)

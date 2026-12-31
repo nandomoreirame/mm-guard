@@ -5,6 +5,13 @@ import os
 
 MANIFEST = ".release-please-manifest.json"
 UNKNOWN = "unknown"
+AUTHOR = "nandomoreirame"
+SOURCE_URL = "https://github.com/nandomoreirame/mm-guard"
+
+
+def link_text(url):
+    """The address as shown on the page: no scheme."""
+    return url.split("://", 1)[-1]
 
 
 def read_version(root):

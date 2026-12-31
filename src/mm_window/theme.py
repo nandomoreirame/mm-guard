@@ -504,6 +504,25 @@ switch.mmw-switch:checked slider {{
     font-weight: 600;
     color: {AMBER};
 }}
+button.mmw-link, button.mmw-link:hover {{
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    padding: 0;
+    min-height: 0;
+    font-family: "Barlow Condensed", sans-serif;
+    font-size: 18px;
+    font-weight: 600;
+    color: {AMBER};
+}}
+button.mmw-link:hover label {{
+    text-decoration: underline;
+}}
+button.mmw-link:focus-visible {{
+    outline: 2px solid {AMBER};
+    outline-offset: 2px;
+}}
 
 /* Logs Tab */
 button.mmw-chip {{
