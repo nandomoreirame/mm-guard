@@ -38,8 +38,22 @@ class FakeMem:
 def nitro():
     lk = next(x for x in mg.LOCKS if x.name == "nitro")
     lk.objs, lk.mine, lk.peak = [], None, 4.0     # capacity known: four charges
+    clean_nitro(lk)
     mg.AUTO = {"nitro": True}
     return lk
+
+
+def clean_nitro(lk):
+    lk.last, lk.drops, lk.opeak, lk.peak_owner = {}, {}, {}, None
+
+
+def player_boosts(lk, mem, obj, full=4.0):
+    """Show the service the player using the boost once: its charge falls by one."""
+    mem.put(obj, full)
+    mg.update_mine(mem, lk)
+    mem.put(obj, full - 1.0)
+    mg.update_mine(mem, lk)
+    assert mg.mine_confirmed(lk) and lk.mine == obj
 
 
 def test_sane():
@@ -53,6 +67,8 @@ def test_sane():
 
 def test_only_real_objects_are_written():
     lk, mem = nitro(), FakeMemory(FakeMem())
+    lk.objs = [0x100]
+    player_boosts(lk, mem, 0x100)        # the player's object is known
     mem.put(0x100, 0.5)                  # player below the capacity
     mem.put(0x200, 0.0)                  # stale memory with the marker...
     struct.pack_into("<I", mem.buf, 0x200, 3)   # ...holding the integer 3
@@ -69,9 +85,8 @@ def test_only_real_objects_are_written():
 
 def test_automatic_boost_keeps_the_charges_always_full():
     lk, mem = nitro(), FakeMemory(FakeMem())
-    mem.put(0x100, 4.0)
     lk.objs = [0x100]
-    mg.apply_locks(mem, True)            # learns the player's object
+    player_boosts(lk, mem, 0x100)        # learns the player's object
     for charges in (3.0, 2.0, 1.5, 0.6, 0.0):
         mem.put(0x100, charges)
         mg.apply_locks(mem, True)
@@ -80,9 +95,8 @@ def test_automatic_boost_keeps_the_charges_always_full():
 
 def test_mine_is_refilled_at_zero_but_never_garbage():
     lk, mem = nitro(), FakeMemory(FakeMem())
-    mem.put(0x100, 3.0)
     lk.objs = [0x100]
-    mg.apply_locks(mem, True)   # learns the player's object
+    player_boosts(lk, mem, 0x100, full=4.0)   # learns the player's object
     assert lk.mine == 0x100
     mem.put(0x100, 0.0)
     mg.apply_locks(mem, True)
@@ -728,6 +742,7 @@ def test_status_running_reports_known_values():
     mem.put(0x100, struct.pack("<f", 1.2))
     mem.put(0x100 + 0x38, struct.pack("<I", 0x8D5613DD))
     nitro.objs, nitro.mine, nitro.peak = [0x100], None, 0.0
+    clean_nitro(nitro)
     water = next(l for l in mg.LOCKS if l.name == "water")
     wobj = 0x21000
     mem.put(wobj + 8, struct.pack("<I", 8))
@@ -762,7 +777,7 @@ def test_status_running_reports_known_values():
         assert data["modes"] == {"god": False, "jump": True, "fury": False, "harpoon": False, "hidden": [], "auto": ["car", "nitro"]}
         assert data["values"]["health"] == {"value": 800.0, "max": 1000.0}
         assert abs(data["values"]["nitro"]["value"] - 1.2) < 1e-6
-        assert data["values"]["nitro"]["max"] == 1.0    # 1.2 charges seen so far: one whole charge
+        assert data["values"]["nitro"]["max"] == 2.0    # the player's object is not known yet: one whole charge and a part
         assert data["values"]["car"] == {"value": 60.0, "max": 100.0}
         assert data["values"]["water"] == {"value": 640.0, "max": 1000.0}
         assert data["values"]["fuel"] == {"value": 22.0, "max": 44.0}
@@ -856,17 +871,20 @@ def test_nitro_max_follows_the_charges_this_save_reaches():
     obj = 0x100
     mem.put(obj + 0x38, struct.pack("<I", 0x8D5613DD))
     nitro.objs, nitro.mine, nitro.peak = [obj], None, 0.0
+    clean_nitro(nitro)
 
     def read(value):
         mem.put(obj, struct.pack("<f", value))
         return mg.status_payload(1, mem)["values"]["nitro"]
     try:
         assert read(3.0) == {"value": 3.0, "max": 3.0}      # three charges, not four
+        assert read(2.0)["max"] == 3.0                      # the boost is used: this object is the player's
         assert read(1.5) == {"value": 1.5, "max": 3.0}      # the peak stays
         assert read(3.4)["max"] == 3.0                      # a part charge does not add a whole one
         assert read(2.6)["max"] == 3.0
     finally:
         nitro.objs, nitro.mine, nitro.peak = [], None, 0.0
+        clean_nitro(nitro)
 
 
 def test_nitro_refills_only_to_the_capacity_the_game_showed():
@@ -876,6 +894,8 @@ def test_nitro_refills_only_to_the_capacity_the_game_showed():
     mem.put(0x100, 2.0)                  # idle at full: two charges
     try:
         mg.apply_locks(mem, True)
+        mem.put(0x100, 1.0)              # the player uses one: this object is theirs
+        mg.apply_locks(mem, True)
         assert lk.peak == 2.0 and mem.get(0x100) == 2.0
         mem.put(0x100, 0.5)
         mg.apply_locks(mem, True)
@@ -883,20 +903,78 @@ def test_nitro_refills_only_to_the_capacity_the_game_showed():
     finally:
         lk.peak = 0.0
         lk.objs, lk.mine = [], None
+        clean_nitro(lk)
+
+
+def test_other_vehicles_never_set_the_capacity_or_get_written():
+    lk, mem = nitro(), FakeMemory(FakeMem())
+    lk.peak = 0.0
+    lk.objs = [0x100, 0x200, 0x300]
+    mem.put(0x100, 3.0)                  # the player: three charges
+    mem.put(0x200, 5.0)                  # another vehicle with a bigger boost
+    mem.put(0x300, 1.0)                  # another vehicle, part spent
+    try:
+        mg.apply_locks(mem, True)
+        mem.put(0x100, 2.0)              # only the player's charge falls
+        mg.apply_locks(mem, True)
+        assert lk.mine == 0x100 and lk.peak == 3.0       # not 5
+        assert mem.get(0x100) == 3.0
+        assert mem.get(0x200) == 5.0 and mem.get(0x300) == 1.0   # nothing written to others
+    finally:
+        lk.peak = 0.0
+        lk.objs, lk.mine = [], None
+        clean_nitro(lk)
+
+
+def test_nothing_is_written_until_the_players_object_was_seen_dropping():
+    lk, mem = nitro(), FakeMemory(FakeMem())
+    lk.peak = 0.0
+    lk.objs = [0x100, 0x200]
+    mem.put(0x100, 3.0)
+    mem.put(0x200, 5.0)
+    try:
+        for _ in range(3):
+            mg.apply_locks(mem, True)
+        assert not mg.mine_confirmed(lk)
+        assert mem.get(0x100) == 3.0 and mem.get(0x200) == 5.0
+    finally:
+        lk.peak = 0.0
+        lk.objs, lk.mine = [], None
+        clean_nitro(lk)
+
+
+def test_the_object_that_drops_most_often_is_the_players():
+    lk, mem = nitro(), FakeMemory(FakeMem())
+    lk.peak = 0.0
+    lk.objs = [0x100, 0x200]
+    try:
+        for step in range(4):
+            mem.put(0x100, 3.0)
+            mem.put(0x200, 5.0)
+            mg.update_mine(mem, lk)
+            mem.put(0x100, 2.0)                       # the player boosts every round
+            if step == 0:
+                mem.put(0x200, 4.0)                   # the other one only once
+            mg.update_mine(mem, lk)
+        assert lk.mine == 0x100 and lk.drops[0x100] > lk.drops[0x200]
+        assert lk.peak == 3.0
+    finally:
+        lk.peak = 0.0
+        lk.objs, lk.mine = [], None
+        clean_nitro(lk)
 
 
 def test_manual_nitro_fill_uses_the_capacity_not_four():
     import tempfile
     lk, mem = nitro(), FakeMemory(FakeMem())
-    lk.objs, lk.mine, lk.peak = [0x100], 0x100, 0.0
-    mem.put(0x100, 2.0)
+    lk.objs, lk.peak = [0x100], 0.0
+    player_boosts(lk, mem, 0x100, full=2.0)      # two charges, and the player's object is known
     try:
         with tempfile.TemporaryDirectory() as tmp:
-            run_fill(tmp, mem, "nitro")          # sees 2.0 at rest: capacity two
             mem.put(0x100, 0.4)
             assert "0.4 -> 2" in run_fill(tmp, mem, "nitro")
             assert mem.get(0x100) == 2.0
-            lk.peak = 0.0
+            lk.drops = {}                        # nothing proves which object is the player's
             mem.put(0x100, 0.4)
             assert "capacity unknown" in run_fill(tmp, mem, "nitro")
             assert abs(mem.get(0x100) - 0.4) < 1e-6
@@ -979,6 +1057,7 @@ def test_nitro_is_not_written_while_the_capacity_is_unknown():
         assert mem.get(0x100) == 0.5
     finally:
         lk.objs, lk.mine = [], None
+        clean_nitro(lk)
 
 
 def test_status_rescans_scrap_when_the_known_records_are_gone():
@@ -1150,11 +1229,13 @@ def test_nitro_status_prefers_the_charged_object_over_idle_ones():
         mem.put(addr, struct.pack("<f", value))
         mem.put(addr + 0x38, struct.pack("<I", 0x8D5613DD))
     nitro.objs, nitro.mine, nitro.peak = [0x100, 0x200, 0x300], None, 0.0
+    clean_nitro(nitro)
     try:
         got = mg.status_payload(1, mem)["values"]["nitro"]
         assert got["value"] == 3.0
     finally:
         nitro.objs, nitro.mine, nitro.peak = [], None, 0.0
+        clean_nitro(nitro)
 
 
 def test_ammo_table_is_found_by_its_neighbours_and_read_without_tracing():

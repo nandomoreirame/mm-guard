@@ -17,7 +17,7 @@ Usage: mm-guard.py [--once] [--auto nitro,water,...]
   demand with mm-fill.
 """
 import json
-import os, re, signal, struct, sys, time
+import math, os, re, signal, struct, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import linux_backend
 
@@ -66,7 +66,9 @@ class Lock:
         self.tids = None          # threads that ran this instruction last time
         self.guessed = False      # already tried the threads of the other locks
         self.last_log = 0.0
-        self.mine = None          # multi: the object that once held the highest charge
+        self.mine = None          # multi: the player's object (see update_mine)
+        self.last, self.drops, self.opeak = {}, {}, {}   # multi: last value, drops seen and highest value per object
+        self.peak_owner = None    # multi: the object lk.peak was learned from
         self.objs = []
         self.next_try = 0.0
         self.delay = BACK_MIN
@@ -292,18 +294,49 @@ def sane(lk, v):
     top = AMMO_CEILING if lk.name in AMMO_MAX else lk.fill * 2
     return v == 0 or lk.min_val <= v <= top
 
+NITRO_DROP = 0.2          # a fall bigger than this between two looks is a boost being used
+
+def mine_confirmed(lk):
+    """True once the player's object was seen losing a charge (other vehicles can sit at any value)."""
+    return lk.mine is not None and lk.drops.get(lk.mine, 0) >= 1
+
 def update_mine(mem, lk):
-    """Remember the player's object (the charged one) so it is still topped up at 0."""
+    """Find the player's object. Every vehicle has one, and the idle ones of others may hold
+    any charge, so the highest value proves nothing. The player's object is the one whose
+    charge is seen dropping (the boost being used) most often. Until one was seen dropping,
+    the highest charged object is only a guess (mine_confirmed is False)."""
+    for table in (lk.last, lk.drops, lk.opeak):
+        for o in [o for o in table if o not in lk.objs]:
+            del table[o]
+    for o in lk.objs:
+        try:
+            v = read_val(mem, lk, o)
+        except (OSError, struct.error):
+            continue
+        if not sane(lk, v):
+            continue
+        before = lk.last.get(o)
+        if before is not None and before - v > NITRO_DROP and before <= NITRO_MAX_CHARGES:
+            lk.drops[o] = lk.drops.get(o, 0) + 1
+        lk.last[o] = v
+        if 0 < v <= NITRO_MAX_CHARGES:
+            lk.opeak[o] = max(lk.opeak.get(o, 0.0), v)
     if lk.mine not in lk.objs:
         lk.mine = None
-    if lk.mine is None:
+    top = max(lk.objs, key=lambda o: lk.drops.get(o, 0), default=None)
+    if top is not None and lk.drops.get(top, 0) >= 1 and (
+            lk.mine is None or lk.drops[top] > lk.drops.get(lk.mine, 0)):
+        lk.mine = top
+    if mine_confirmed(lk):
+        # the capacity is the player's object's own, never another vehicle's
+        base = lk.opeak.get(lk.mine, 0.0)
+        lk.peak = base if lk.peak_owner != lk.mine else max(lk.peak, base)
+        lk.peak_owner = lk.mine
+    elif lk.mine is None:
         best, best_v = None, 0.0
         for o in lk.objs:
-            try:
-                v = read_val(mem, lk, o)
-            except (OSError, struct.error):
-                continue
-            if v > 0 and sane(lk, v) and v > best_v:
+            v = lk.last.get(o, 0.0)
+            if v > best_v:
                 best, best_v = o, v
         lk.mine = best
 
@@ -342,6 +375,13 @@ def apply_locks(mem, once):
                 if lk.name == "nitro":
                     # the game does not show the charge capacity: refill only to the
                     # highest charge it reached by itself, never to a fixed 4
+                    if o != lk.mine:
+                        continue               # another vehicle's boost: never ours to write
+                    if not mine_confirmed(lk):
+                        if time.time() - lk.last_log > 30:
+                            lk.last_log = time.time()
+                            log("nitro: which one is yours is not known yet, use the boost once")
+                        continue
                     observe_nitro(lk, cur)
                     target = nitro_capacity(lk)
                     if target is not None:
@@ -913,11 +953,19 @@ def status_payload(pid, mem, fresh=False):
                     fuel.full = max(fuel.full, v["value"])
                     v["max"] = fuel.full
                 elif name == "nitro":
-                    # Charges grow with upgrades (3 on this save, not the 4 we write):
-                    # the max is the highest whole charge reached, never our own fill.
+                    # Charges grow with upgrades (3 on this save, not the 4 we write): the max is
+                    # the highest whole charge the player's own object reached. Until that object
+                    # is known (the boost was never seen used) nothing is proven: show the charge.
                     nitro = next(x for x in LOCKS if x.name == "nitro")
-                    observe_nitro(nitro, v["value"])
-                    v["max"] = float(max(1, int(nitro.peak + 1e-6)))
+                    update_mine(mem, nitro)
+                    if mine_confirmed(nitro):
+                        try:
+                            v["value"] = read_val(mem, nitro, nitro.mine)
+                        except (OSError, struct.error):
+                            pass
+                        v["max"] = float(max(1, int(nitro.peak + 1e-6)))
+                    else:
+                        v["max"] = float(max(1, math.ceil(v["value"] - 1e-6)))
                 values[name] = v
         ammo = read_ammo(mem, pid)
         if not ammo and not fresh and time.time() >= AMMO_NEXT[0]:
@@ -1069,6 +1117,11 @@ def serve_fill(pid, mem):
             try:
                 before = read_val(mem, lk, o)
                 if lk.name == "nitro":
+                    if o != lk.mine:
+                        continue              # another vehicle's boost: never ours to write
+                    if not mine_confirmed(lk):
+                        unknown = True        # which object is the player's is not known yet
+                        continue
                     observe_nitro(lk, before)
                 if lk.multi and (not sane(lk, before) or (o != lk.mine and before == 0)):
                     continue                  # garbage, or idle object of another vehicle
@@ -1090,7 +1143,7 @@ def serve_fill(pid, mem):
             except (OSError, struct.error):
                 lk.objs.remove(o)
         if unknown and not changes:
-            lines.append("nitro: capacity unknown (use the nitro and wait for it to recharge once)")
+            lines.append("nitro: capacity unknown (use the boost once so I learn which one is yours, then try again)")
         elif not_owned and not changes:
             if sum(1 for x in locks if x.name in AMMO_NAMES) == 1:
                 lines.append(f"{lk.name}: you do not have this weapon yet, skipped")
