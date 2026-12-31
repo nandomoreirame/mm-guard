@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/nandomoreirame/mm-guard/compare/v0.5.0...v0.5.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* **service:** find the fuel record after the game changes its id ([5ce075e](https://github.com/nandomoreirame/mm-guard/commit/5ce075e4225736d0e11a51031237d0208a9109ca))
+
 ## [0.5.0](https://github.com/nandomoreirame/mm-guard/compare/v0.4.0...v0.5.0) (2026-12-30)
 
 
