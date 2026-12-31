@@ -49,8 +49,9 @@ class Lock:
     """
     def __init__(self, name, aob, reg, off, fill, fp, trigger=None, multi=False,
                  min_val=0.0, fmt="<f", cond=None, full=None, hint="", skip=0, scan=False,
-                 maxsane=None, fresh=False, scan_fp=None):
+                 maxsane=None, fresh=False, scan_fp=None, learn_id=False):
         self.scan_fp = scan_fp      # stricter fingerprint for the scan; fp still guards captures and writes
+        self.learn_id = learn_id    # a captured record with a new id at +0 is added to scan_fp (see learn_scan_id)
         self.maxsane, self.fresh = maxsane, fresh   # maxsane: refuse to write above this; fresh: never trust an old capture
         self.scan, self.next_scan, self.scan_gap = scan, 0.0, SCAN_GAP   # scan: find objects by fingerprint, no tracing
         self.peak = 0.0                                     # highest charge seen below our own fill value
@@ -104,13 +105,15 @@ LOCKS = [
     # table's "max" is 750). Captured fresh at every request (the record has no fingerprint).
     Lock("fury", "F3 0F 10 0C 18 48", "rbx+eax", 0x0, 750.0, {}, cond=("r12", 0x5F),
          full=750.0, maxsane=1500.0, fresh=True, hint="start a fight"),
-    # car fuel: movss [rbx+0C],xmm0 on a stat record {hash at +0, type 4 at +8, float at +0xC}.
-    # Two hashes were seen: 0x5AEFC271 ("economy_resource.fuel") and 0x07CDE9F2; both are
-    # accepted, so a plain scan finds the record with no tracing. A full tank
-    # is about 44 on the first car and above 48 on an upgraded one: the highest value seen
-    # becomes the tank size (status max and fill). Auto: below 35 back at 40.
-    Lock("fuel", "F3 0F 11 43 0C 76", "rbx", 0xC, 40.0, {0: (0x5AEFC271, 0x07CDE9F2), 8: 4}, trigger=35.0,
-         full=44.0, scan=True, hint="drive for a moment"),
+    # car fuel: movss [rbx+0C],xmm0 on a stat record {id at +0, type 4 at +8, float at +0xC}.
+    # Three ids were seen: 0x5AEFC271 ("economy_resource.fuel"), 0x07CDE9F2 and 0xC016F8DB, so
+    # the id changes with the game state. The scan wants a known id; a ptrace capture only needs
+    # the type, and an id it captures is learned, so the next scan finds the record with no
+    # tracing. A full tank is about 44 on the first car and above 48 on an upgraded one: the
+    # highest value seen becomes the tank size (status max and fill). Auto: below 35 back at 40.
+    Lock("fuel", "F3 0F 11 43 0C 76", "rbx", 0xC, 40.0, {8: 4}, trigger=35.0,
+         full=44.0, scan=True, hint="drive for a moment",
+         scan_fp={0: (0x5AEFC271, 0x07CDE9F2, 0xC016F8DB), 8: 4}, learn_id=True),
 ]
 
 AUTO = {lk.name: True for lk in LOCKS}   # automatic modes kept topped up; mm-fill auto= changes it
@@ -152,6 +155,10 @@ def fp_ok(mem, fp, obj):
     return True
 
 def obj_ok(mem, lk, obj):
+    """The guard before every write. A lock that learns ids also wants a known one, so a
+    stale record that merely has the right type is never written."""
+    if lk.learn_id and lk.scan_fp and not fp_ok(mem, lk.scan_fp, obj):
+        return False
     return fp_ok(mem, lk.fp, obj)
 
 def read_val(mem, lk, obj):
@@ -171,6 +178,23 @@ def needs_capture(mem, lk):
         except (OSError, struct.error):
             return True
     return False
+
+def learn_scan_id(mem, lk, obj):
+    """Add the id at +0 of a captured record to the scan fingerprint; true when it was new.
+    Only for locks that opt in, only for a non-zero id, and only for a believable value."""
+    if not (lk.learn_id and lk.scan_fp and 0 in lk.scan_fp):
+        return False
+    try:
+        ident = read_struct(mem, obj, "<I")
+        value = read_val(mem, lk, obj)
+    except (OSError, struct.error):
+        return False
+    known = lk.scan_fp[0] if isinstance(lk.scan_fp[0], tuple) else (lk.scan_fp[0],)
+    if ident == 0 or ident in known or not sane(lk, value):
+        return False
+    lk.scan_fp[0] = known + (ident,)
+    log(f"{lk.name}: learned the record id {ident:#x}")
+    return True
 
 def scan_objects(pid, mem, lk):
     """Find objects by their fingerprint with plain reads (nothing can freeze)."""
@@ -224,7 +248,7 @@ def run_window(pid, mem, pending, secs=WINDOW_SECS):
             def pred(r, lk=lk):
                 if lk.cond and r[lk.cond[0]] != lk.cond[1]:
                     return False
-                return obj_ok(mem, lk, obj_of(lk, r))
+                return fp_ok(mem, lk.fp, obj_of(lk, r))     # loose: a new id is learned after the capture
             specs.append((lk, (lk.target, pred, 20 if lk.multi else 1)))
     if not specs:
         return
@@ -252,6 +276,8 @@ def run_window(pid, mem, pending, secs=WINDOW_SECS):
                 objs.append(o)
         lk.tids = tids or None
         if objs:
+            for o in objs:
+                learn_scan_id(mem, lk, o)
             log(f"{lk.name}: captured {[hex(o + lk.off) for o in objs]}")
             lk.guessed = False
             lk.objs = (lk.objs + [o for o in objs if o not in lk.objs]) if lk.multi else objs[:1]

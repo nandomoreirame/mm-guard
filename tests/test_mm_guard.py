@@ -829,7 +829,7 @@ def test_fuel_is_found_by_scan_and_its_max_follows_the_game_peak():
     mem.put(fobj + 8, struct.pack("<I", 4))
     mem.put(fobj + 0xC, struct.pack("<f", 48.5))
     fuel = next(l for l in mg.LOCKS if l.name == "fuel")
-    assert fuel.fp == {0: (0x5AEFC271, 0x07CDE9F2), 8: 4} and fuel.scan is True
+    assert fuel.fp == {8: 4} and fuel.scan_fp == {0: (0x5AEFC271, 0x07CDE9F2, 0xC016F8DB), 8: 4} and fuel.scan is True
     fuel.objs, fuel.full, fuel.next_look = [], 44.0, 0.0
     calls = []
     real_scan = mg.scan_objects
@@ -904,16 +904,50 @@ def test_manual_nitro_fill_uses_the_capacity_not_four():
         lk.peak, lk.objs, lk.mine = 0.0, [], None
 
 
-def test_fuel_scan_accepts_both_known_ids():
+def test_fuel_scan_accepts_every_known_id_and_a_capture_keeps_the_loose_guard():
     mem = FakeMemory(SparseMem())
     fuel = next(l for l in mg.LOCKS if l.name == "fuel")
-    old, new, other = 0x22000, 0x23000, 0x24000
-    for addr, ident in ((old, 0x07CDE9F2), (new, 0x5AEFC271), (other, 0x11111111)):
+    assert fuel.fp == {8: 4}                        # a ptrace capture only needs the stat type
+    ids = (0x07CDE9F2, 0x5AEFC271, 0xC016F8DB, 0x11111111)
+    for n, ident in enumerate(ids):
+        addr = 0x22000 + n * 0x1000
         mem.put(addr, struct.pack("<I", ident))
         mem.put(addr + 8, struct.pack("<I", 4))
         mem.put(addr + 0xC, struct.pack("<f", 40.0))
-    assert mg.obj_ok(mem, fuel, old) and mg.obj_ok(mem, fuel, new)
-    assert not mg.obj_ok(mem, fuel, other)
+        assert mg.fp_ok(mem, fuel.fp, addr)         # the capture guard takes any type 4 record
+        known = ident != 0x11111111
+        assert mg.fp_ok(mem, fuel.scan_fp, addr) == known   # the scan wants a known id
+        assert mg.obj_ok(mem, fuel, addr) == known          # and so does every write
+
+
+def test_fuel_learns_the_id_of_a_record_it_captured():
+    mem = FakeMemory(SparseMem())
+    fuel = next(l for l in mg.LOCKS if l.name == "fuel")
+    before = fuel.scan_fp[0]
+    try:
+        rec = 0x26000
+        mem.put(rec, struct.pack("<I", 0x0BADF00D))
+        mem.put(rec + 8, struct.pack("<I", 4))
+        mem.put(rec + 0xC, struct.pack("<f", 41.0))
+        assert not mg.fp_ok(mem, fuel.scan_fp, rec)
+        assert not mg.obj_ok(mem, fuel, rec)        # not writable until it is learned
+        assert mg.learn_scan_id(mem, fuel, rec) is True
+        assert mg.fp_ok(mem, fuel.scan_fp, rec)     # the next scan finds it
+        assert mg.obj_ok(mem, fuel, rec)
+        assert mg.learn_scan_id(mem, fuel, rec) is False   # already known: nothing to add
+        junk = 0x27000                              # a stale record: its value is not a fuel level
+        mem.put(junk, struct.pack("<I", 0x0DEADBEE))
+        mem.put(junk + 8, struct.pack("<I", 4))
+        mem.put(junk + 0xC, struct.pack("<f", 7e31))
+        assert mg.learn_scan_id(mem, fuel, junk) is False
+        zero = 0x28000                              # id 0 is never learned
+        mem.put(zero + 8, struct.pack("<I", 4))
+        mem.put(zero + 0xC, struct.pack("<f", 40.0))
+        assert mg.learn_scan_id(mem, fuel, zero) is False
+        water = next(l for l in mg.LOCKS if l.name == "water")
+        assert mg.learn_scan_id(mem, water, rec) is False   # only locks that opt in learn
+    finally:
+        fuel.scan_fp[0] = before
 
 
 def test_water_is_found_by_its_stat_record_and_still_guarded_for_captures():
