@@ -3,7 +3,7 @@
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gtk
+from gi.repository import Gdk, GLib, Gtk
 
 from mm_window import i18n
 
@@ -13,7 +13,7 @@ DOTS = ("mmw-dot-active", "mmw-dot-idle", "mmw-dot-bad")
 class ServiceTab(Gtk.Box):
     """State, game and values from status plus Restart/Stop and install."""
 
-    def __init__(self, on_restart, on_stop, on_start):
+    def __init__(self, on_restart, on_stop, on_start, on_web=None):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=14)
         self.add_css_class("mmw-body")
         self._on_restart, self._on_stop, self._on_start = (
@@ -79,6 +79,8 @@ class ServiceTab(Gtk.Box):
         val_row.append(self.values_label)
         mid.append(val_row)
         self.append(mid)
+        self._on_web = on_web or (lambda: None)
+        self.append(self._build_web())
 
         bot = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
         bot_left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
@@ -103,6 +105,65 @@ class ServiceTab(Gtk.Box):
         bot.append(self.reinstall_btn)
         self.append(bot)
         self._want_start = False
+
+    def _build_web(self):
+        """The phone panel block: state, button, address and QR code."""
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        box.add_css_class("mmw-service-section")
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        left.set_hexpand(True)
+        title = Gtk.Label(label=i18n.tr("web_title").upper(), xalign=0)
+        title.add_css_class("mmw-label-sm")
+        left.append(title)
+        self.web_state = Gtk.Label(xalign=0)
+        self.web_state.add_css_class("mmw-service-state")
+        left.append(self.web_state)
+        row.append(left)
+        self.web_btn = Gtk.Button(label=i18n.tr("web_on").upper())
+        self.web_btn.set_size_request(96, 40)
+        self.web_btn.set_valign(Gtk.Align.CENTER)
+        self.web_btn.add_css_class("mmw-outline")
+        self.web_btn.connect("clicked", lambda _b: self._on_web())
+        row.append(self.web_btn)
+        box.append(row)
+        self.web_url = Gtk.Label(xalign=0, selectable=True)
+        self.web_url.set_wrap(True)
+        self.web_url.add_css_class("mmw-kv-val")
+        box.append(self.web_url)
+        self.web_qr = Gtk.Picture()
+        self.web_qr.set_size_request(180, 180)
+        self.web_qr.set_halign(Gtk.Align.START)
+        self.web_qr.set_can_shrink(False)
+        box.append(self.web_qr)
+        self.web_note = Gtk.Label(xalign=0)
+        self.web_note.set_wrap(True)
+        self.web_note.add_css_class("mmw-mode-desc")
+        box.append(self.web_note)
+        self.refresh_web("off", None, "", None)
+        return box
+
+    def refresh_web(self, state, url, message, png):
+        """Show the phone panel state; `png` is the QR code of `url`, or None."""
+        text = i18n.tr("web_state_" + state)
+        self.web_state.set_label(f"{text}: {message}" if state == "error" and message else text)
+        self.web_btn.set_label(i18n.tr("web_off" if state in ("on", "starting") else "web_on").upper())
+        self.web_btn.set_sensitive(True)
+        self.web_url.set_label(url or "")
+        self.web_url.set_visible(bool(url))
+        texture = None
+        if url and png:
+            try:
+                texture = Gdk.Texture.new_from_bytes(GLib.Bytes.new(png))
+            except GLib.Error:
+                texture = None
+        self.web_qr.set_paintable(texture)
+        self.web_qr.set_visible(texture is not None)
+        if state == "on":
+            self.web_note.set_label(i18n.tr("web_note") if texture is not None else i18n.tr("web_no_qr"))
+        else:
+            self.web_note.set_label("")
+        self.web_note.set_visible(bool(self.web_note.get_label()))
 
     def _on_action(self, _button):
         if self._want_start:

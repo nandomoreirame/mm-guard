@@ -4,6 +4,7 @@ import os
 import struct
 import sys
 import tempfile
+import threading
 import time
 
 import gi
@@ -14,7 +15,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
 from mm_window import client as client_mod
 from mm_window import about, cursor, fake, fonts, i18n, saves, settings, theme
-from mm_window import views
+from mm_window import views, webpanel
 from mm_window.about_tab import AboutTab
 from mm_window.logs_tab import LogsTab
 from mm_window.map_tab import MapTab
@@ -39,8 +40,12 @@ def assets_dir():
 class Window(Adw.ApplicationWindow):
     """580x530 shell with a custom title band, four tabs and a footer."""
 
-    def __init__(self, app, service_client, control, worker):
+    def __init__(self, app, service_client, control, worker, web_panel=None, qr=None):
         super().__init__(application=app)
+        self._qr = qr or webpanel.qr_png
+        self._qr_cache = (None, None)
+        self.web_panel = web_panel or webpanel.WebPanel()
+        self.web_panel._on_change = lambda: GLib.idle_add(self._refresh_web)
         self.client = service_client
         self.control = control
         self.worker = worker
@@ -141,7 +146,8 @@ class Window(Adw.ApplicationWindow):
         self.service_tab = ServiceTab(
             on_restart=self._on_restart,
             on_stop=self._on_stop,
-            on_start=self._on_start)
+            on_start=self._on_start,
+            on_web=self._on_web)
         body = Gtk.ScrolledWindow()
         body.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         body.set_child(self.service_tab)
@@ -224,7 +230,31 @@ class Window(Adw.ApplicationWindow):
         self.stack.set_visible_child_name("service")
         self.service_btn.add_css_class("mmw-on")
 
+    def _on_web(self):
+        """Turn the phone panel on or off."""
+        if self.web_panel.state in ("on", "starting"):
+            self.worker_stop_web()
+        else:
+            self.web_panel.start()
+            self._refresh_web()
+
+    def worker_stop_web(self):
+        """Stop the phone panel off the interface thread: it waits for the child."""
+        self.service_tab.web_btn.set_sensitive(False)
+        threading.Thread(target=self.web_panel.stop, daemon=True).start()
+
+    def _refresh_web(self):
+        panel = self.web_panel
+        url, png = panel.url, None
+        if url:
+            if self._qr_cache[0] != url:
+                self._qr_cache = (url, self._qr(url))
+            png = self._qr_cache[1]
+        self.service_tab.refresh_web(panel.state, url, panel.message, png)
+        return False
+
     def _on_close(self, _win):
+        self.web_panel.stop()
         if self.worker is not None:
             self.worker.stop()
         if getattr(self, "logs_tab", None) is not None:
@@ -451,6 +481,32 @@ def _smoke_service_tab(win):
     print("SMOKE_OK service-tab", flush=True)
 
 
+def _smoke_web_panel(win):
+    tab, panel = win.service_tab, win.web_panel
+    assert panel.state == "off" and not tab.web_qr.get_visible()
+    assert tab.web_btn.get_label().lower() == i18n.tr("web_on").lower()
+    tab.web_btn.emit("clicked")
+    panel.join(3)
+    win._refresh_web()
+    assert panel.state == "on", panel.state
+    assert tab.web_url.get_label() == fake.FakeWebProc.URL, tab.web_url.get_label()
+    assert tab.web_qr.get_visible() and tab.web_qr.get_paintable() is not None
+    assert tab.web_btn.get_label().lower() == i18n.tr("web_off").lower()
+    win._qr_cache = (None, None)
+    win._qr = lambda _url: None            # no qrencode: the address stays, the note explains
+    win._refresh_web()
+    assert not tab.web_qr.get_visible()
+    assert tab.web_note.get_label() == i18n.tr("web_no_qr")
+    tab.web_btn.emit("clicked")            # off: the child is stopped on a thread
+    for _ in range(100):
+        if panel.state == "off":
+            break
+        time.sleep(0.02)
+    win._refresh_web()
+    assert panel.state == "off" and not tab.web_url.get_visible()
+    print("SMOKE_OK web-panel", flush=True)
+
+
 def _smoke_save(folder):
     """A synthetic save header (slot 3, 2026-12-30 01:24) for the smoke run."""
     os.makedirs(folder)
@@ -516,7 +572,12 @@ def main(argv=None):
         Gtk.StyleContext.add_provider_for_display(
             Gdk.Display.get_default(),
             provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-        win = Window(app, service_client, control, worker)
+        if use_fake:
+            win = Window(app, service_client, control, worker,
+                         web_panel=webpanel.WebPanel(popen=fake.fake_web_popen),
+                         qr=lambda _url: fake.PIXEL_PNG)
+        else:
+            win = Window(app, service_client, control, worker)
         win.present()
         if smoke:
             win.logs_tab.start(fake.FakeLogReader([
@@ -701,6 +762,7 @@ def main(argv=None):
         try:
             _smoke_checks(win)
             _smoke_service_tab(win)
+            _smoke_web_panel(win)
             _smoke_logs_tab(win)
             _smoke_resources_tab(win)
             _smoke_modes_tab(win)

@@ -95,3 +95,51 @@ class FakeRunner:
         """Record argv and return the scripted code for its action."""
         self.calls.append(list(argv))
         return self.codes.get(argv[2], 0)
+
+
+def _pixel_png():
+    """A 1x1 PNG: the smoke run needs a picture the toolkit can load, not a real QR code."""
+    import struct
+    import zlib
+
+    def chunk(kind, data):
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+
+    header = struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+            + chunk(b"IDAT", zlib.compress(b"\x00\xff\xff\xff")) + chunk(b"IEND", b""))
+
+
+PIXEL_PNG = _pixel_png()
+
+
+class FakeWebProc:
+    """Phone panel child that prints its address and runs until terminated."""
+
+    URL = "http://my-pc.tailnet.ts.net:8787/"
+
+    def __init__(self):
+        import io
+        self.stdout = io.StringIO(f"mm-web listening on {self.URL}\n")
+        self.code = None
+
+    def poll(self):
+        return self.code
+
+    def terminate(self):
+        self.code = -15
+
+    def kill(self):
+        self.code = -9
+
+    def wait(self, timeout=None):
+        import subprocess
+        if self.code is None:
+            raise subprocess.TimeoutExpired("fake", timeout)
+        return self.code
+
+
+def fake_web_popen(argv, **options):
+    """Popen double for WebPanel."""
+    return FakeWebProc()
