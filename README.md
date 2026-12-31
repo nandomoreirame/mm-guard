@@ -17,6 +17,7 @@ Mad Max's campaign asks you to farm boost, water, fuel, ammo and scrap again and
 - Fill health, water, car, fuel, boost and ammo with one click, or all of them at once.
 - Leave automatic modes on: the boost stays full, refilled at once; car repair and health recover slowly, ammo and fuel stay topped up; god mode, 4x jump, fury and the fast harpoon reload are one switch each.
 - Add scrap in fixed steps (+500, +1K, +5K, +10K).
+- Open every skill slot at Griffa and give the tokens to fill them, from the command line (`mm-fill rank=max`, `mm-fill tokens=150`).
 - Hide a whole kind of marker on the map (scarecrows, death runs, dig sites, legend, sniper, treasure, intel and dig encounters, minefields, dismantled camps and plain encounters) with one switch, and show them again.
 - See what the game holds. Each card shows a percentage, the ammo card shows the count per weapon, and a missing reading says "No reading" instead of a guess.
 - Never write blind: every write checks a marker and a value range first, and a failed check writes nothing.
@@ -96,6 +97,8 @@ src/mm-fill scrap=5000       # add 5000 scrap
 src/mm-fill auto=nitro,car   # keep the boost full, keep the car repaired
 src/mm-fill status           # service, game, modes and values as JSON
 ```
+
+Griffa works in three steps. Run `mm-fill rank=max` (the Legend rank decides how many skill slots are open), then `mm-fill tokens=150` (the skills take what they can, about a hundred in all), then meet Griffa and trade. The trade will not close while a balance is left that no skill can take: read it on the screen and run `mm-fill tokens=-<balance>`. Use a copy of your save: the rank and the skills stay in the save once you save the game.
 
 `src/mm-fill --help` lists every resource and mode. The service and the CLI speak English; the window has English and Portuguese (it follows your locale until you pick one in About, which restarts the window).
 

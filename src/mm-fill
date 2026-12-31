@@ -31,6 +31,12 @@ Outside "all" (they take a value):
   fury      fills the fury bar once (750). If it is not found, start a fight
   fury=on   continuous mode: the service keeps the fury bar full (it never drains)
             until you run fury=off. Restart the service and it goes back to off
+  tokens=N  ADDS N Griffa tokens (kept between 0 and 999). tokens=-N takes N off and
+            tokens=clear sets 0. The Griffa trade screen will not close while a balance is
+            left that no skill can take: read the balance on the screen and run tokens=-BALANCE
+  rank=N    sets the Legend rank from 0 to 10 (10 is the highest, "Guerreiro da Estrada").
+            rank=max sets 10. The rank decides how many skill slots Griffa has open, so
+            raise it first, then give tokens, then open the trade
   up[=N]    lifts Max N meters in 0.4 s (default 10, maximum 100), then he falls
   pos       shows Max's coordinates (read only)
   god=on    turns on godmode (it fills nothing): Max is invulnerable and, if his
@@ -60,6 +66,9 @@ Examples:
   mm-fill fuel            only fuel
   mm-fill scrap           add 5000 scrap
   mm-fill scrap=20000     add 20000
+  mm-fill rank=max        open every skill slot at Griffa
+  mm-fill tokens=150      add 150 Griffa tokens
+  mm-fill tokens=-23      take 23 off (the balance left on the trade screen)
   mm-fill god=on          turn on godmode
   mm-fill god=off         turn it off
 

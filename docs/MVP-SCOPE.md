@@ -75,7 +75,7 @@ The P0 set forms a complete vertical slice: install, open the window, refill res
 | AUR package and Flatpak | author's decision to distribute source and a binary; Flatpak probably blocks ptrace (not verified) |
 | Editing saves | a corrupted save cannot be rebuilt; read-only |
 | In-game overlay | there is no injection; writes are external |
-| Hover, teleport, Legend and Griffa | they make Max fall through the floor or freeze the game |
+| Hover and teleport | they make Max fall through the floor or freeze the game |
 | Knives and time of day | the game recalculates the value; the real source was not found |
 | Thunderpoon in ammo | author's decision: shotgun and rifle only |
 

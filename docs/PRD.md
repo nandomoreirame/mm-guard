@@ -41,7 +41,7 @@ The author already solved this for themselves: they found the addresses, validat
 - Editing or rewriting saves: read-only, so a user's save is never corrupted.
 - An in-game overlay: there is no injection; writes are external.
 - Online cheating: the game is single-player and the project touches nothing online.
-- Resources the game recalculates or that break the world: time of day, knives, teleport, hover, Legend and Griffa.
+- Resources the game recalculates or that break the world: time of day, knives, teleport and hover.
 
 ### Invariants
 
