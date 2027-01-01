@@ -429,10 +429,51 @@ def griffa_field(mem, off, sane):
         raise OSError(f"the stored value ({value}) is not believable, nothing written")
     return obj + off, value
 
-def griffa_tokens_line(mem, raw):
-    """tokens=N adds, tokens=-N removes, tokens=clear sets 0 (kept between 0 and TOKENS_MAX)."""
-    usage = "tokens: give an amount: tokens=50 adds, tokens=-20 removes, tokens=clear sets 0"
+# The trade screen keeps the balance it shows (tokens minus what was spent in this visit) in several
+# UI text widgets: {0x00640064, 0x04000000, float, 0, 0}. The same widget class shows other numbers
+# elsewhere, so the balance is the whole number from 1 to the counter that the most widgets show.
+WIDGET_HEAD = struct.pack("<II", 0x00640064, 0x04000000)
+
+def griffa_balance(pid, mem, counter):
+    """The balance on the open trade screen, or None when no number stands out (two copies at least, no tie)."""
+    seen = {}
+    step = 1 << 24
+    for lo, hi, perms in BACKEND.regions(pid):
+        if "rw" not in perms:
+            continue
+        lo, hi = max(lo, SCAN_LO), min(hi, SCAN_HI)
+        for start in range(lo, hi, step):
+            try:
+                data = mem.read(start, min(step + 32, hi - start))
+            except OSError:
+                break
+            i = data.find(WIDGET_HEAD)
+            while i != -1 and i < step:
+                if i % 4 == 0 and i + 20 <= len(data) and struct.unpack_from("<II", data, i + 12) == (0, 0):
+                    value = struct.unpack_from("<f", data, i + 8)[0]
+                    if value == value and value == int(value) and 1 <= value <= counter:
+                        seen[int(value)] = seen.get(int(value), 0) + 1
+                i = data.find(WIDGET_HEAD, i + 1)
+    ranked = sorted(seen.items(), key=lambda kv: -kv[1])
+    if not ranked or ranked[0][1] < 2 or (len(ranked) > 1 and ranked[1][1] == ranked[0][1]):
+        return None
+    return ranked[0][0]
+
+def griffa_tokens_line(pid, mem, raw):
+    """tokens=N adds, tokens=-N removes, tokens=clear sets 0, tokens=settle takes the trade-screen balance off
+    (kept between 0 and TOKENS_MAX)."""
+    usage = "tokens: give an amount: tokens=50 adds, tokens=-20 removes, tokens=clear sets 0, tokens=settle"
     text = (raw or "").strip().lower()
+    if text == "settle":
+        try:
+            addr, before = griffa_field(mem, TOKENS_OFF, TOKENS_SANE)
+            balance = griffa_balance(pid, mem, before)
+            if balance is None:
+                return "tokens: balance not found (open the Griffa trade with a balance left, then try again)"
+            mem.write(addr, struct.pack("<I", before - balance))
+        except (OSError, struct.error) as exc:
+            return f"tokens: {exc}" if "believable" in str(exc) else "tokens: not found (load a save first), try again"
+        return f"tokens: settled, balance {balance} on screen: {before} -> {before - balance}"
     if text == "clear":
         delta = None
     else:
@@ -450,7 +491,7 @@ def griffa_tokens_line(mem, raw):
         return f"tokens: {exc}" if "believable" in str(exc) else "tokens: not found (load a save first), try again"
     return f"tokens: {before} -> {new}" + (" (limit)" if new == TOKENS_MAX and delta else "")
 
-def griffa_rank_line(mem, raw):
+def griffa_rank_line(pid, mem, raw):
     """rank=N sets the Legend rank, rank=max sets the highest (10)."""
     usage = f"rank: give a number from 0 to {RANK_MAX}, or rank=max"
     text = (raw or "").strip().lower()
@@ -1279,7 +1320,7 @@ def serve_fill(pid, mem):
             if game_build(pid) not in SUPPORTED_BUILDS:
                 lines.append(f"{name}: this game build is not verified, nothing changed")
             else:
-                lines.append(line_for(mem, opts.get(name)))
+                lines.append(line_for(pid, mem, opts.get(name)))
     if "god" in want:
         state = opts.get("god", "").lower()
         wanted = {"on": 1, "1": 1, "off": 0, "0": 0}.get(state)

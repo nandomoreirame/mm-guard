@@ -1892,6 +1892,64 @@ def test_rank_sets_the_legend_rank_and_max_is_10():
         mg.game_build = real_build
 
 
+def _widget(mem, at, value):
+    """A UI text widget as the Griffa screen keeps it: 0x00640064, 0x04000000, a float, two zero words."""
+    mem.put(at, struct.pack("<IIfII", 0x00640064, 0x04000000, value, 0, 0))
+
+
+def _settle_world(counter, balances):
+    mem, state = _griffa_world(counter, 10)
+    base = 0x80100000
+    mem.put(base, bytes(0x1000))
+    for k, value in enumerate(balances):
+        _widget(mem, base + 0x40 * k, value)
+    mg.BACKEND = FakeBackend(FakeMemory(SparseMem()))
+    mg.BACKEND.regions_list = [(base, base + 0x1000, "rw-p")]
+    return mem, state
+
+
+def test_tokens_settle_takes_the_balance_shown_on_the_trade_screen_off_the_counter():
+    import tempfile
+    real_build = mg.game_build
+    mg.game_build = lambda pid: next(iter(mg.SUPPORTED_BUILDS))
+    try:
+        # the balance (36) is on screen in four widgets; other widgets hold unrelated numbers
+        mem, state = _settle_world(37, [36.0, 36.0, 36.0, 36.0, 0.0, 0.0, 7.5, 120.0, float("nan"), 1.79e-43])
+        with tempfile.TemporaryDirectory() as tmp:
+            out = run_fill(tmp, mem, "tokens=settle")
+        assert "balance 36" in out and "37 -> 1" in out, out
+        assert _griffa_vals(mem, state)[0] == 1
+    finally:
+        mg.game_build = real_build
+
+
+def test_tokens_settle_writes_nothing_when_the_balance_is_not_clear():
+    import tempfile
+    real_build = mg.game_build
+    mg.game_build = lambda pid: next(iter(mg.SUPPORTED_BUILDS))
+    try:
+        cases = {
+            "no widget at all": [],
+            "one lone copy": [36.0, 0.0, 0.0],
+            "a tie between two numbers": [36.0, 36.0, 12.0, 12.0],
+            "only values above the counter": [50.0, 50.0, 50.0],
+            "only zeros (nothing left to settle)": [0.0, 0.0, 0.0],
+        }
+        for label, balances in cases.items():
+            mem, state = _settle_world(37, balances)
+            with tempfile.TemporaryDirectory() as tmp:
+                out = run_fill(tmp, mem, "tokens=settle")
+            assert "balance not found" in out or "nothing to settle" in out, (label, out)
+            assert _griffa_vals(mem, state)[0] == 37, label
+        mem, state = _settle_world(37, [36.0] * 3)
+        mg.game_build = lambda pid: "1:00000001"
+        with tempfile.TemporaryDirectory() as tmp:
+            assert "not verified" in run_fill(tmp, mem, "tokens=settle")
+        assert _griffa_vals(mem, state)[0] == 37
+    finally:
+        mg.game_build = real_build
+
+
 def test_griffa_commands_are_not_part_of_all_and_refuse_bad_state():
     import tempfile
     mem, state = _griffa_world(67, 7)
