@@ -237,6 +237,10 @@ def rescan(pid, mem, lk):
         lk.objs += new
         lk.scan_gap = SCAN_GAP
         log(f"{lk.name}: found by scan, {len(new)} object(s)")
+        if lk.name == "health":
+            for o in new:                  # a new object is a new save: its bar may differ
+                if calibrate_health(mem, lk, o) is not None:
+                    break
     else:
         lk.scan_gap = min(lk.scan_gap * 2, SCAN_MAX)
     return bool(new)
@@ -293,6 +297,8 @@ def sane(lk, v):
     """A real charge: exactly 0, or between min_val and twice the fill. Rejects stale
     memory that still carries the marker (integers read as floats: 4e-45, or 7e31)."""
     top = AMMO_CEILING if lk.name in AMMO_MAX else lk.fill * 2
+    if lk.name == "health" and lk.maxsane:
+        top = lk.maxsane          # Longevity lifts the bar well past twice the base fill
     return v == 0 or lk.min_val <= v <= top
 
 NITRO_DROP = 0.2          # a fall bigger than this between two looks is a boost being used
@@ -688,6 +694,47 @@ def note_health(value, path=None):
             pass
     return HEALTH_PEAK[0]
 
+def set_health_peak(value, path=None):
+    """Replace the remembered peak (up or down) and keep it on disk."""
+    HEALTH_PEAK[0] = value
+    try:
+        with open(path or PEAK_FILE, "w") as f:
+            f.write(f"{value:.1f}\n")
+    except OSError:
+        pass
+
+PROBE_WAIT = [0.1, 8]   # health probe: seconds between looks, and how many looks
+
+def calibrate_health(mem, lk, obj):
+    """Learn the real health max: write a value far above it and see where the game cuts it.
+
+    The bar cannot be read, but the game clamps the health to it within a tick. The Max's own
+    value is put back right after, so nothing visible changes. Returns the max, or None when
+    there was no clean reading (no clamp seen, or the health moved on its own meanwhile)."""
+    try:
+        cur = read_val(mem, lk, obj)
+        if not obj_ok(mem, lk, obj) or not 1.0 <= cur <= lk.maxsane:
+            return None
+        probe = lk.maxsane
+        mem.write(obj + lk.off, struct.pack(lk.fmt, probe))
+        got = probe
+        try:
+            for _ in range(PROBE_WAIT[1]):
+                time.sleep(PROBE_WAIT[0])
+                got = read_val(mem, lk, obj)
+                if got < probe - 0.5:
+                    break
+        finally:
+            mem.write(obj + lk.off, struct.pack(lk.fmt, min(cur, got)))
+    except (OSError, struct.error):
+        return None
+    if got >= probe - 0.5 or got < cur - 0.5 or got < 1.0:
+        return None
+    if abs(got - HEALTH_PEAK[0]) > 0.5:
+        log(f"health: max is {got:.0f} (was {HEALTH_PEAK[0]:.0f})")
+    set_health_peak(got)
+    return got
+
 CAR_FULL = 100.0
 # Game builds the byte patterns and ids were checked on: "size:PE timestamp" of MadMax.exe.
 SUPPORTED_BUILDS = {"76814792:5628a448"}
@@ -1055,6 +1102,10 @@ def status_payload(pid, mem, fresh=False):
             for lk in LOCKS:
                 if lk.scan:
                     rescan(pid, mem, lk)
+            hp = next(x for x in LOCKS if x.name == "health")
+            for o in hp.objs:              # reload: the bar may belong to another save now
+                if calibrate_health(mem, hp, o) is not None:
+                    break
             SCRAP.next_try = 0.0
             find_ammo(pid, mem, box)
         elif not any(x.objs for x in LOCKS if x.name in AMMO_NAMES) and time.time() >= AMMO_NEXT[0]:
@@ -1261,6 +1312,8 @@ def serve_fill(pid, mem):
                 if lk.name in AMMO_NAMES:
                     top = ammo_bag_target(mem, lk.name)
                 if lk.name == "health":
+                    calibrate_health(mem, lk, o)          # the bar is whatever the game clamps to
+                    before = read_val(mem, lk, o)
                     top = max(top, note_health(before))   # Longevity raises the bar: fill to the biggest seen
                 if top is None:
                     unknown = True            # the game has not shown the charge capacity yet

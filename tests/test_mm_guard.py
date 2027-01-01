@@ -1125,6 +1125,77 @@ def test_fill_health_never_lowers_a_bar_that_is_above_the_remembered_peak():
         mg.PEAK_FILE = real_file
 
 
+class ClampMemory(FakeMemory):
+    """Like the game: a health above the bar is cut back to it on the next look."""
+    def __init__(self, f, obj, bar):
+        super().__init__(f)
+        self._obj, self._bar = obj, bar
+    def read(self, addr, n):
+        if addr == self._obj + 0x1C and n == 4:
+            v = struct.unpack("<f", super().read(addr, 4))[0]
+            if v > self._bar:
+                super().write(addr, struct.pack("<f", self._bar))
+        return super().read(addr, n)
+
+
+def _clamp_world(value, bar):
+    sp = SparseMem()
+    obj = 0x21000
+    mem = ClampMemory(sp, obj, bar)
+    mem.put(obj, struct.pack("<II", 0x41289298, 1))
+    mem.put(obj + 0x1C, struct.pack("<f", value))
+    lk = next(l for l in mg.LOCKS if l.name == "health")
+    lk.objs = [obj]
+    return mem, lk, obj
+
+
+def test_health_probe_learns_the_max_from_the_game_clamp_and_keeps_the_health():
+    mem, lk, obj = _clamp_world(1500.0, 2000.0)
+    real_file, mg.PEAK_FILE = mg.PEAK_FILE, os.path.join(tempfile.mkdtemp(), "peak")
+    real_wait, mg.PROBE_WAIT[:] = list(mg.PROBE_WAIT), [0.0, 3]
+    mg.HEALTH_PEAK[0] = 4000.0                            # a poisoned peak from an older run
+    try:
+        assert mg.calibrate_health(mem, lk, obj) == 2000.0
+        assert mg.HEALTH_PEAK[0] == 2000.0
+        assert _heal_val(mem, obj) == 1500.0              # the Max's own health is put back
+        assert mg.status_payload(1, mem)["values"]["health"] == {"value": 1500.0, "max": 2000.0}
+    finally:
+        lk.objs = []
+        mg.PROBE_WAIT[:] = real_wait
+        mg.HEALTH_PEAK[0] = 1000.0
+        mg.PEAK_FILE = real_file
+
+
+def test_health_probe_brings_the_peak_down_for_a_save_without_the_upgrade():
+    mem, lk, obj = _clamp_world(1000.0, 1000.0)
+    real_file, mg.PEAK_FILE = mg.PEAK_FILE, os.path.join(tempfile.mkdtemp(), "peak")
+    real_wait, mg.PROBE_WAIT[:] = list(mg.PROBE_WAIT), [0.0, 3]
+    mg.HEALTH_PEAK[0] = 2000.0
+    try:
+        assert mg.calibrate_health(mem, lk, obj) == 1000.0
+        assert mg.status_payload(1, mem)["values"]["health"] == {"value": 1000.0, "max": 1000.0}
+    finally:
+        lk.objs = []
+        mg.PROBE_WAIT[:] = real_wait
+        mg.HEALTH_PEAK[0] = 1000.0
+        mg.PEAK_FILE = real_file
+
+
+def test_health_probe_gives_up_when_the_game_never_clamps():
+    mem, lk, obj = _heal_world(1200.0)                    # plain memory: no clamp
+    real_file, mg.PEAK_FILE = mg.PEAK_FILE, os.path.join(tempfile.mkdtemp(), "peak")
+    real_wait, mg.PROBE_WAIT[:] = list(mg.PROBE_WAIT), [0.0, 3]
+    mg.HEALTH_PEAK[0] = 1500.0
+    try:
+        assert mg.calibrate_health(mem, lk, obj) is None
+        assert mg.HEALTH_PEAK[0] == 1500.0 and _heal_val(mem, obj) == 1200.0
+    finally:
+        lk.objs = []
+        mg.PROBE_WAIT[:] = real_wait
+        mg.HEALTH_PEAK[0] = 1000.0
+        mg.PEAK_FILE = real_file
+
+
 def test_nitro_is_not_written_while_the_capacity_is_unknown():
     lk, mem = nitro(), FakeMemory(FakeMem())
     lk.peak = 0.0
