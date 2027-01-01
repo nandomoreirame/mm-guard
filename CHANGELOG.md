@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.8.0](https://github.com/nandomoreirame/mm-guard/compare/v0.7.0...v0.8.0) (2027-01-01)
+
+
+### Features
+
+* **service:** add tokens= and rank= for the Griffa tokens and the Legend rank ([511b763](https://github.com/nandomoreirame/mm-guard/commit/511b76326869007aae61c4af0adf0b4bac73b296))
+* **service:** add tokens=settle to clear the balance left on the Griffa trade screen ([78c2ca1](https://github.com/nandomoreirame/mm-guard/commit/78c2ca1f17bd7308c2917a5898dd38f9732bf16a))
+
+
+### Bug Fixes
+
+* **service:** fill health to the biggest bar seen, not a fixed 1000 ([0d4e6e7](https://github.com/nandomoreirame/mm-guard/commit/0d4e6e73f009d98c9d67c818e819949db7fb8482))
+* **service:** learn the health max from the game clamp instead of a sticky peak ([1db2dfe](https://github.com/nandomoreirame/mm-guard/commit/1db2dfe4ace9dc6c339e5b59a5c02ad1d4b45608))
+
 ## [0.7.0](https://github.com/nandomoreirame/mm-guard/compare/v0.6.0...v0.7.0) (2026-12-31)
 
 
