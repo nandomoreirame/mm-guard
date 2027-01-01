@@ -98,7 +98,7 @@ src/mm-fill auto=nitro,car   # keep the boost full, keep the car repaired
 src/mm-fill status           # service, game, modes and values as JSON
 ```
 
-Griffa works in three steps. Run `mm-fill rank=max` (the Legend rank decides how many skill slots are open), then `mm-fill tokens=150` (the skills take what they can, about a hundred in all), then meet Griffa and trade. The trade will not close while a balance is left that no skill can take: read it on the screen and run `mm-fill tokens=-<balance>`. Use a copy of your save: the rank and the skills stay in the save once you save the game.
+Griffa works in three steps. Run `mm-fill rank=max` (the Legend rank decides how many skill slots are open), then `mm-fill tokens=150` (the skills take what they can, about a hundred in all), then meet Griffa and trade. The trade will not confirm while a balance is left that no skill can take: with the trade still open, run `mm-fill tokens=settle`, which reads the balance from the screen and takes it off. Use a copy of your save: the rank and the skills stay in the save once you save the game.
 
 `src/mm-fill --help` lists every resource and mode. The service and the CLI speak English; the window has English and Portuguese (it follows your locale until you pick one in About, which restarts the window).
 

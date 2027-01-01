@@ -33,7 +33,8 @@ Outside "all" (they take a value):
             until you run fury=off. Restart the service and it goes back to off
   tokens=N  ADDS N Griffa tokens (kept between 0 and 999). tokens=-N takes N off and
             tokens=clear sets 0. The Griffa trade screen will not close while a balance is
-            left that no skill can take: read the balance on the screen and run tokens=-BALANCE
+            left that no skill can take: with the trade open, tokens=settle reads that
+            balance from the screen and takes it off the counter, so you can confirm
   rank=N    sets the Legend rank from 0 to 10 (10 is the highest, "Guerreiro da Estrada").
             rank=max sets 10. The rank decides how many skill slots Griffa has open, so
             raise it first, then give tokens, then open the trade
@@ -68,7 +69,7 @@ Examples:
   mm-fill scrap=20000     add 20000
   mm-fill rank=max        open every skill slot at Griffa
   mm-fill tokens=150      add 150 Griffa tokens
-  mm-fill tokens=-23      take 23 off (the balance left on the trade screen)
+  mm-fill tokens=settle   with the trade open: take the leftover balance off, then confirm
   mm-fill god=on          turn on godmode
   mm-fill god=off         turn it off
 
